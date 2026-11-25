@@ -11,9 +11,9 @@ function makeAssistantConfig(env) {
   return {
     provider: apiKey ? 'groq' : '',
     apiKey,
-    model: String(env.GROQ_MODEL || 'llama-3.3-70b-versatile').trim(),
+    model: String(env.GROQ_MODEL || 'openai/gpt-oss-120b').trim(),
     // запасные модели Groq на случай лимита или сбоя основной (через запятую; пусто = без запасных)
-    fallbackModels: list(env.GROQ_FALLBACK_MODELS === undefined ? 'llama-3.1-8b-instant' : env.GROQ_FALLBACK_MODELS),
+    fallbackModels: list(env.GROQ_FALLBACK_MODELS === undefined ? 'openai/gpt-oss-20b' : env.GROQ_FALLBACK_MODELS),
     baseUrl: trimSlash(env.GROQ_BASE_URL),
     // найдены старые ключи Gemini/Anthropic: они больше не используются, подсказываем в журнале
     legacyKeyIgnored: !!((env.GEMINI_API_KEY || env.GEMINI || env.ANTHROPIC_API_KEY || '').trim()),

@@ -13,8 +13,8 @@ test('Достаточно GROQ_API_KEY: включается Groq с модел
   const c = makeConfig({ GROQ_API_KEY: ' k ' });
   assert.equal(c.assistant.provider, 'groq');
   assert.equal(c.assistant.apiKey, 'k');
-  assert.equal(c.assistant.model, 'llama-3.3-70b-versatile');
-  assert.deepEqual(c.assistant.fallbackModels, ['llama-3.1-8b-instant']);
+  assert.equal(c.assistant.model, 'openai/gpt-oss-120b');
+  assert.deepEqual(c.assistant.fallbackModels, ['openai/gpt-oss-20b']);
   assert.equal(makeConfig({ GROQ_API_KEY: 'k', GROQ_MODEL: 'm1', GROQ_FALLBACK_MODELS: 'a, b' }).assistant.fallbackModels.join(), 'a,b');
 });
 test('Ключи Gemini/Anthropic не включают ассистента, а в предупреждении объясняется почему', () => {

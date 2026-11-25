@@ -91,7 +91,7 @@ test('диагностика ассистента: два адреса, счёт
   let fail = false;
   const client = { messages: { create: async () => { if (fail) throw Object.assign(new Error('Groq HTTP 429: key gsk_abcdefghij1234567890 limit'), { status: 429 }); return { content: [{ type: 'text', text: 'Здравствуйте!' }] }; } } };
   const assistant = makeAssistant({ client, model: 'm', knowledge: '# KB\n- Телефон: +995\n' });
-  assistant.info = { provider: 'groq', model: 'llama-3.3-70b-versatile', fallbackModels: ['llama-3.1-8b-instant'] };
+  assistant.info = { provider: 'groq', model: 'openai/gpt-oss-120b', fallbackModels: ['openai/gpt-oss-20b'] };
   await assistant.reply({ text: 'привет' }, '1.1.1.1');
   fail = true;
   await assert.rejects(() => assistant.reply({ text: 'расскажи про пчёл' }, '1.1.1.2'));

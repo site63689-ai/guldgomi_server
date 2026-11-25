@@ -205,7 +205,7 @@ function createAssistantFromConfig(cfg) {
   if (!fs.existsSync(a.kbPath)) { console.warn('⚠️  Не найден файл базы знаний:', a.kbPath, '— ассистент отключён. Запустите: npm run build-knowledge -- index.html'); return null; }
   const client = require('./groq-client').makeGroqClient({ apiKey: a.apiKey, fallbackModels: a.fallbackModels || [], ...(a.baseUrl ? { baseUrl: a.baseUrl } : {}) });
   const assistant = makeAssistant({ client, model: a.model, knowledge: fs.readFileSync(a.kbPath, 'utf8'), dailyLimit: a.dailyLimit, perIpDaily: a.perIpDaily });
-  assistant.info = { provider: 'groq', model: a.model, fallbackModels: a.fallbackModels || [] };
+  assistant.info = { provider: 'groq', model: a.model, fallbackModels: a.fallbackModels || [], get autoSelectedModels() { return client.activeModels(); } };
   // Проверка ключа при запуске: одна короткая проверка, результат — понятной строкой в журнале сервера и на странице диагностики
   assistant.selfCheck = async () => {
     try {
@@ -231,7 +231,7 @@ function explainAiError(e) {
     400: 'запрос отклонён. Проверьте GROQ_MODEL: модель могла быть снята с поддержки (список: console.groq.com/docs/models)',
     401: 'ключ неверный. Создайте новый на console.groq.com/keys и вставьте в GROQ_API_KEY без пробелов и кавычек',
     403: 'доступ запрещён (ключ отключён или регион/организация заблокированы). Создайте новый ключ на console.groq.com/keys',
-    404: 'такой модели нет. Удалите переменную GROQ_MODEL, чтобы взялась модель по умолчанию',
+    404: 'такой модели нет или нет доступа: Groq снял с поддержки llama-3.3-70b-versatile и llama-3.1-8b-instant (16 августа 2026). Задайте GROQ_MODEL=openai/gpt-oss-120b (список: console.groq.com/docs/models) или удалите GROQ_MODEL, чтобы взялась модель по умолчанию',
     413: 'запрос слишком большой для лимита модели. Подождите минуту',
     429: 'исчерпан бесплатный лимит Groq (запросы или токены в минуту/день). Подождите; лимиты: console.groq.com/settings/limits',
     500: 'сбой на стороне Groq, это временно',

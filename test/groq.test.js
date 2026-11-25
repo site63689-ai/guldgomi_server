@@ -99,3 +99,46 @@ test('Ассистент на Groq: при отказе Groq вопросы пр
   await assert.rejects(() => a.reply({ text: 'расскажи про пчёл подробно' }, 'z2'), e => e.status === 429 && e.code === 'assistant_busy');
   assert.equal(a.stats.lastErrorStatus, 429);
 });
+
+// ---------- модели сняты с поддержки (реальный случай: Groq выключил llama-3.3-70b и llama-3.1-8b 16.08.2026) ----------
+const gone = m => http(404, { message: `The model \`${m}\` does not exist or you do not have access to it.`, code: 'model_not_found' });
+const modelsList = ids => ({ ok: true, status: 200, json: async () => ({ data: ids.map(id => ({ id, active: true })) }) });
+
+test('Groq: обе модели из настроек сняты → сервер сам берёт рабочую из списка Groq и запоминает её', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    if (url.endsWith('/models')) return modelsList(['whisper-large-v3', 'openai/gpt-oss-safeguard-20b', 'llama-3.1-8b-instant', 'openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'meta-llama/llama-prompt-guard-2-22m']);
+    const m = JSON.parse(init.body).model; calls.push(m);
+    return /^llama/.test(m) ? gone(m) : ok('Ответ');
+  };
+  const c = makeGroqClient(fast({ fetchImpl, fallbackModels: ['llama-3.1-8b-instant'] }));
+  const out = await c.messages.create({ ...REQ, model: 'llama-3.3-70b-versatile' });
+  assert.equal(out.content[0].text, 'Ответ');
+  assert.deepEqual(calls, ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b'], 'не-чат модели (whisper, guard) не выбираются');
+  assert.deepEqual(c.activeModels(), ['openai/gpt-oss-120b']);
+  calls.length = 0;
+  await c.messages.create({ ...REQ, model: 'llama-3.3-70b-versatile' }); // выбранная модель запоминается и идёт первой
+  assert.equal(calls[0], 'openai/gpt-oss-120b');
+});
+
+test('Groq: если список моделей недоступен или пуст — вернётся исходная ошибка 404 с понятным кодом', async () => {
+  const c = makeGroqClient(fast({ fetchImpl: async url => (url.endsWith('/models') ? http(500) : gone('x')) }));
+  await assert.rejects(() => c.messages.create(REQ), e => e.status === 404);
+});
+
+test('Groq: модели с размышлением (gpt-oss) получают низкую глубину размышления и запас токенов, обычные — нет', async () => {
+  const bodies = [];
+  const c = makeGroqClient(fast({ fetchImpl: async (u, init) => { bodies.push(JSON.parse(init.body)); return ok('ок'); } }));
+  await c.messages.create({ ...REQ, model: 'openai/gpt-oss-120b', max_tokens: 700 });
+  await c.messages.create({ ...REQ, model: 'llama-x', max_tokens: 700 });
+  assert.equal(bodies[0].reasoning_effort, 'low');
+  assert.ok(bodies[0].max_tokens >= 1500);
+  assert.equal('reasoning_effort' in bodies[1], false);
+  assert.equal(bodies[1].max_tokens, 700);
+});
+
+test('Groq: ответ без текста (вся длина ушла на размышления) считается сбоем и уходит на запасную модель', async () => {
+  let n = 0;
+  const c = makeGroqClient(fast({ fallbackModels: ['small'], fetchImpl: async () => (n++ === 0 ? { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '', reasoning: 'думаю…' }, finish_reason: 'length' }] }) } : ok('Ответ')) }));
+  assert.equal((await c.messages.create(REQ)).content[0].text, 'Ответ');
+});
