@@ -12,38 +12,69 @@ const { makePayments } = require('./payments');
 const { makeService } = require('./service');
 const { seedProductsIfEmpty } = require('./seed');
 const { createApp } = require('./app');
-const { createAssistantFromConfig } = require('./assistant');
+const { createAssistantFromConfig, probeAssistantConfig } = require('./assistant');
+const { readMode } = require('./mode');
+const { makeRuntime } = require('./runtime');
 const { injectApiUrl } = require('./site');
 
 // Случайная ошибка в одном запросе не должна ронять весь сервер
 process.on('unhandledRejection', e => console.error('[unhandledRejection]', e && e.stack || e));
 process.on('uncaughtException', e => console.error('[uncaughtException]', e && e.stack || e));
 
-const cfg = makeConfig();
-const db = openDb(cfg.dbPath);
+const MODE = readMode();
+const bootCfg = makeConfig(process.env);
+const db = openDb(bootCfg.dbPath);
 seedProductsIfEmpty(db);
 
-const telegram = makeTelegram(cfg);
-const payments = makePayments(cfg, { bog: makeBog(cfg), tbc: makeTbc(cfg), stripe: makeStripe(cfg) });
+// Режим panel: секреты хранятся в базе в зашифрованном виде, мастер-пароль проверяется при каждом обращении к админ-разделам
+let panel = null;
+if (MODE === 'panel') {
+  const path = require('node:path');
+  const { loadEncryptionKey } = require('./secrets/crypto');
+  const { makeSecretStore } = require('./secrets/store');
+  const { makePanelAuth } = require('./secrets/panel-auth');
+  const enc = loadEncryptionKey({ secretsKey: process.env.SECRETS_KEY, keyFile: process.env.SECRETS_KEY_FILE || path.join(path.dirname(bootCfg.dbPath), 'secrets.key') });
+  const store = makeSecretStore({ db, key: enc.key, keySource: enc.source });
+  const auth = makePanelAuth({ store });
+  auth.applyResetToken(process.env.RESET_MASTER_PASSWORD);
+  panel = { store, auth, env: process.env };
+  if (store.locked) console.error('❌ Хранилище секретов заблокировано: ключ шифрования не подходит к сохранённым данным. Верните прежний SECRETS_KEY (или файл secrets.key). Данные не изменены.');
+  auth.ensureSetupCode();
+}
+
+const runtime = makeRuntime({
+  env: process.env, mode: MODE, store: panel && panel.store,
+  factories: { makeBog, makeTbc, makeStripe, makePayments, makeTelegram, createAssistantFromConfig, probeAssistantConfig }
+});
+if (panel) panel.runtime = runtime;
+const cfg = runtime.cfg;
+const { payments, telegram } = runtime;
 const service = makeService({ db, cfg, payments, telegram });
-const assistant = createAssistantFromConfig(cfg);
 // Сайт лежит в public/index.html. Адрес сервера подставляется в страницу автоматически (PUBLIC_BASE_URL или адрес страницы)
 const SITE_FILE = path.join(__dirname, '..', 'public', 'index.html');
 let siteHtml = null;
 if (fs.existsSync(SITE_FILE)) siteHtml = injectApiUrl(fs.readFileSync(SITE_FILE, 'utf8'), cfg.publicBaseUrl);
-const app = createApp({ cfg, service, assistant, siteHtml });
+const app = createApp({ cfg, service, getAssistant: runtime.getAssistant, panel, siteHtml });
 
 const server = app.listen(cfg.port, () => {
   console.log(`Guldgomi server запущен на порту ${cfg.port}`);
   console.log('Сайт на главной странице:', siteHtml ? 'да (public/index.html)' : 'нет — положите index.html в папку public/');
-  console.log('ИИ-ассистент:', assistant ? `включён (Groq, ${cfg.assistant.model}${cfg.assistant.fallbackModels.length ? ', запасная ' + cfg.assistant.fallbackModels.join(', ') : ''})` : 'выключен (нет GROQ_API_KEY) — в виджете будут контакты поддержки' + (cfg.assistant.legacyKeyIgnored ? '. Ключи Gemini/Anthropic больше не используются' : ''));
-  if (assistant && assistant.selfCheck) assistant.selfCheck();
+  const assistant = runtime.getAssistant();
+  console.log('Режим секретов:', MODE === 'panel' ? 'панель администратора (ключи в зашифрованной базе)' : 'переменные окружения');
+  console.log('ИИ-ассистент:', assistant ? `включён (Groq, ${cfg.assistant.model}${cfg.assistant.fallbackModels.length ? ', запасная ' + cfg.assistant.fallbackModels.join(', ') : ''})` : (MODE === 'panel' ? 'выключен — введите ключ Groq в админке (вкладка «Оплата и API»)' : 'выключен (нет GROQ_API_KEY)') + ' — в виджете будут контакты поддержки' + (cfg.assistant.legacyKeyIgnored ? '. Ключи Gemini/Anthropic больше не используются' : ''));
+  runtime.start();
+  if (MODE === 'panel') {
+    const { PANEL_ENV_NAMES } = require('./runtime');
+    const left = PANEL_ENV_NAMES.filter(n => process.env[n]);
+    if (left.length) console.warn(`⚠️ В Variables найдены ключи, которые в режиме панели игнорируются: ${left.join(', ')}. Перенесите их кнопкой «Импорт из Variables» в админке и удалите из Variables.`);
+  }
   // Всё ниже необязательно — это не ошибки
   console.log('Онлайн-оплата (видна в корзине, если не выключена в админке):', payments.enabledNames().join(', ') || '— (ключи банков не введены)');
   const off = [];
   if (!payments.enabledNames().length) off.push('онлайн-оплата банками');
   if (!telegram.enabled) off.push('Telegram-уведомления');
-  if (cfg.adminTokenTooShort) off.push('управление заказами в админке (ADMIN_TOKEN короче 16 символов)');
+  if (MODE === 'panel') { if (!panel.store.hasMaster()) off.push('управление заказами в админке (не задан мастер-пароль: см. код настройки выше)'); }
+  else if (cfg.adminTokenTooShort) off.push('управление заказами в админке (ADMIN_TOKEN короче 16 символов)');
   else if (!cfg.adminToken) off.push('управление заказами в админке (не задан ADMIN_TOKEN)');
   console.log('Необязательные функции выключены:', off.join(', ') || '—');
 });

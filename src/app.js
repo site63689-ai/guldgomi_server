@@ -1,10 +1,13 @@
 'use strict';
 const express = require('express');
 const { HttpError, rateLimit, safeEqual } = require('./util');
+const { registerPanelRoutes } = require('./panel-routes');
 
-const PUBLIC_PATHS = new Set(['/api/v1/assistant', '/api/v1/assistant/health', '/api/assistant/health', '/api/v1/config', '/health']);
+const PUBLIC_PATHS = new Set(['/api/v1/admin/mode', '/api/v1/assistant', '/api/v1/assistant/health', '/api/assistant/health', '/api/v1/config', '/health']);
 
-function createApp({ cfg, service, assistant = null, siteHtml = null }) {
+function createApp({ cfg, service, assistant = null, getAssistant = null, panel = null, siteHtml = null }) {
+  // В режиме «панель» ассистент может появиться или смениться без перезапуска, поэтому берём его в момент запроса
+  const A = () => (getAssistant ? getAssistant() : assistant);
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1); // Render/Railway стоят за прокси — нужен реальный IP клиента
@@ -44,7 +47,7 @@ function createApp({ cfg, service, assistant = null, siteHtml = null }) {
   }));
 
   // ---------- Публичное API для сайта ----------
-  app.get('/api/v1/config', limitLoose, (req, res) => res.json({ ...service.publicMethods(), assistant: !!assistant }));
+  app.get('/api/v1/config', limitLoose, (req, res) => res.json({ ...service.publicMethods(), assistant: !!A() }));
   app.get('/api/v1/products', limitLoose, (req, res) => res.json(service.listProducts()));
   app.get('/api/v1/reviews', limitLoose, (req, res) => res.json(service.approvedReviews()));
 
@@ -67,12 +70,14 @@ function createApp({ cfg, service, assistant = null, siteHtml = null }) {
     next();
   };
   app.post('/api/v1/assistant', track, limitAssistant, express.json({ limit: '8kb' }), wrap(async (req, res) => {
+    const assistant = A();
     if (!assistant) throw new HttpError(503, 'assistant_unavailable', 'Assistant is not configured');
     res.json(await assistant.reply(req.body, req.ip));
   }));
   // Страница диагностики ИИ-ассистента: открыть в браузере /api/assistant/health (или /api/v1/assistant/health).
   // Только счётчики, коды и объяснение последней ошибки: без ключей и без текстов вопросов покупателей
   const assistantHealth = (req, res) => {
+    const assistant = A();
     if (!assistant) return res.json({ enabled: false, hint: 'Не задан GROQ_API_KEY: ИИ-ассистент выключен', widget: traffic });
     res.json({ enabled: true, ...(assistant.info || {}), ...(assistant.stats || {}), widget: traffic });
   };
@@ -82,12 +87,26 @@ function createApp({ cfg, service, assistant = null, siteHtml = null }) {
 
   // ---------- Админ-API (по секретному токену в заголовке Authorization: Bearer ...) ----------
   const adminAuth = rateLimit({ windowMs: 60 * 1000, max: 30 });
-  function requireAdmin(req, res, next) {
+  function requireAdminEnv(req, res, next) {
     if (!cfg.adminToken) return res.status(404).json({ error: 'not_found' });
     const m = /^Bearer (.+)$/.exec(req.headers.authorization || '');
     if (!m || !safeEqual(m[1], cfg.adminToken)) return res.status(401).json({ error: 'unauthorized' });
     next();
   }
+  // Режим «панель»: мастер-пароль проверяется при КАЖДОМ запросе (сессий нет), подбор по IP блокируется
+  async function requireAdminPanel(req, res, next) {
+    try {
+      const m = /^Bearer (.+)$/.exec(req.headers.authorization || '');
+      // Запрос без пароля — не попытка подбора: сразу отказ, без тяжёлой проверки и без штрафа для IP
+      if (!m) return panel.auth.hasMaster() ? res.status(401).json({ error: 'unauthorized' }) : res.status(409).json({ error: 'setup_required' });
+      const r = await panel.auth.verify(m[1], req.ip);
+      if (r.ok) return next();
+      if (r.reason === 'no_master') return res.status(409).json({ error: 'setup_required' });
+      if (r.reason === 'locked' || r.reason === 'busy') { res.set('Retry-After', String(r.retryAfterSec || 60)); return res.status(429).json({ error: r.reason === 'busy' ? 'busy' : 'too_many_attempts', retryAfterSec: r.retryAfterSec || 60 }); }
+      return res.status(401).json({ error: 'unauthorized' });
+    } catch (e) { next(e); }
+  }
+  const requireAdmin = panel ? requireAdminPanel : requireAdminEnv;
   app.get('/api/v1/admin/orders', adminAuth, requireAdmin, (req, res) => res.json(service.admin.orders()));
   app.get('/api/v1/admin/reviews', adminAuth, requireAdmin, (req, res) => res.json(service.admin.reviews()));
   app.get('/api/v1/admin/messages', adminAuth, requireAdmin, (req, res) => res.json(service.admin.messages()));
@@ -116,6 +135,8 @@ function createApp({ cfg, service, assistant = null, siteHtml = null }) {
   app.post('/api/v1/admin/products/sync', adminAuth, requireAdmin, express.json({ limit: '300kb' }), (req, res) => {
     res.json(service.admin.syncProducts(req.body && req.body.products));
   });
+
+  if (panel) registerPanelRoutes({ app, express, wrap, panel, requireAdmin, adminAuth, limitStrict, limitLoose });
 
   // Сам сайт (только эти два адреса — других файлов сервер не раздаёт)
   if (siteHtml) {

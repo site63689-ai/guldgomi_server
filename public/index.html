@@ -181,6 +181,16 @@
         .srv-note { font-size: 0.82rem; color: var(--text-light); line-height: 1.5; margin-top: 0.5rem; word-break: break-word; }
         .srv-note.warn { color: #92400e; background: #fffbeb; border-radius: 0.5rem; padding: 0.4rem 0.6rem; }
         .srv-note code { background: #f5f5f4; padding: 0.05rem 0.35rem; border-radius: 4px; font-size: 0.8rem; }
+        .pn-overlay { position: fixed; inset: 0; background: rgba(28,25,23,0.55); z-index: 100000; display: flex; align-items: center; justify-content: center; padding: 1rem; }
+        .pn-dialog { background: #fff; border-radius: 1.1rem; padding: 1.4rem 1.4rem 1.2rem; width: 100%; max-width: 26rem; box-shadow: 0 20px 50px rgba(0,0,0,0.3); }
+        .pn-dialog h4 { margin: 0 0 0.5rem; font-size: 1.15rem; }
+        .pn-dialog input { width: 100%; padding: 0.7rem 0.85rem; border: 1px solid var(--border); border-radius: 0.7rem; font-size: 1rem; margin: 0.5rem 0 0.85rem; box-sizing: border-box; }
+        .pn-actions { display: flex; gap: 0.6rem; justify-content: flex-end; flex-wrap: wrap; }
+        .pn-field { margin-bottom: 0.7rem; }
+        .pn-field label { display: block; font-weight: 700; font-size: 0.85rem; margin-bottom: 0.25rem; }
+        .pn-field input, .pn-field textarea { width: 100%; padding: 0.55rem 0.7rem; border: 1px solid var(--border); border-radius: 0.6rem; font-size: 0.95rem; box-sizing: border-box; font-family: inherit; }
+        .pn-del { font-size: 0.8rem; color: var(--text-light); display: inline-flex; gap: 0.35rem; align-items: center; margin-top: 0.25rem; }
+        .pn-result { background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 0.8rem; padding: 0.7rem 0.9rem; margin-bottom: 0.8rem; font-size: 0.9rem; }
         .gw-card, .ord-card { background: #fafaf9; border: 1px solid var(--border); border-radius: 1rem; padding: 1rem 1.15rem; margin-bottom: 0.9rem; }
         .gw-head { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
         .ord-badge { font-size: 0.8rem; font-weight: 700; background: #f5f5f4; color: #44403c; padding: 0.2rem 0.6rem; border-radius: 999px; }
@@ -492,6 +502,7 @@
                         <p id="instrText1">1. Создайте бота через <b>@BotFather</b> и получите Токен.<br>2. Получите ваш Chat ID через <b>@userinfobot</b>.<br>3. Вставьте данные ниже для отправки реальных вебхуков/уведомлений.</p>
                     </div>
 
+                    <div id="tgPanelNote"></div>
                     <div class="form-group"><label id="labelTgToken">1. Токен Telegram-бота</label><input type="text" id="settingTgToken" placeholder="123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ" oninput="liveUpdateTg()"></div>
                     <div class="form-group"><label id="labelTgChatId">2. Chat ID администратора</label><input type="text" id="settingTgChatId" placeholder="987654321" oninput="liveUpdateTg()"></div>
                     
@@ -519,6 +530,7 @@
                     
                     <div id="srvBoxPay"></div>
                     <div id="gatewayPanel" style="margin-bottom:1.5rem;"></div>
+                    <div id="secretsPanel" style="margin-bottom:1.5rem;"></div>
 
                     <div class="form-group">
                         <label id="labelGateway">Выберите платежный шлюз для интеграции</label>
@@ -1428,6 +1440,9 @@
                 adminOperatorPrefix: 'Operator'
             }
         };
+        Object.assign(MSG.ru, {"pnGuard": "Защищённый режим: ключи хранятся на сервере в зашифрованном виде, мастер-пароль запрашивается при каждом действии и нигде не запоминается.", "pnTitle": "Подтвердите мастер-пароль", "pnHint": "Это пароль администратора (ADMIN_TOKEN). Он проверяется сервером при каждом действии и не сохраняется в браузере.", "pnOk": "Подтвердить", "pnCancel": "Отмена", "pnPwPlaceholder": "Мастер-пароль", "pnWrong": "Неверный мастер-пароль. Попробуйте ещё раз.", "pnTooMany": "Слишком много неверных попыток. Подождите {min} мин. и повторите.", "pnNeedSetup": "Мастер-пароль ещё не задан. Задайте его во вкладке «Оплата и API» (код настройки в журнале сервера).", "pnShowBanks": "Показать статус банков", "pnShowOrders": "Показать заказы", "pnHideOrders": "Скрыть заказы", "pnOrdersHint": "Заказы содержат данные покупателей, поэтому показываются только после ввода мастер-пароля и скрываются сами через 3 минуты.", "pnSecretsTitle": "Ключи и пароли", "pnSecretsHint": "Ключи Groq, банков и Telegram сохраняются на сервере в зашифрованном виде. Уже введённые значения показать нельзя: можно только заменить или удалить. Новые ключи начинают работать сразу, без перезапуска.", "pnOpen": "Открыть настройки ключей", "pnClose": "Закрыть", "pnSave": "Сохранить", "pnImport": "Импорт из Railway Variables", "pnSet": "задан", "pnNotSet": "не задан", "pnDelete": "удалить", "pnKeepPh": "•••••• оставьте пустым, чтобы не менять", "pnNewPh": "вставьте значение", "pnNothing": "Нечего сохранять: введите хотя бы одно значение или отметьте «удалить».", "pnSaved": "Сохранено: {n}. Применено без перезапуска.", "pnWarnings": "Обратите внимание", "pnSetupTitle": "Первая настройка: мастер-пароль", "pnSetupHint": "Код настройки показан в журнале сервера (Railway → Deploy Logs, строка «Код настройки»). Придумайте мастер-пароль не короче 12 символов: он заменяет ADMIN_TOKEN, и восстановить его нельзя.", "pnSetupCode": "Код настройки", "pnSetupPw": "Новый мастер-пароль", "pnSetupPw2": "Повторите мастер-пароль", "pnSetupBtn": "Задать мастер-пароль", "pnSetupDone": "Мастер-пароль задан. Теперь можно вводить ключи.", "pnBadCode": "Неверный код настройки.", "pnWeak": "Мастер-пароль слишком простой или короткий (нужно не меньше 12 символов).", "pnMismatch": "Пароли не совпадают.", "pnLockedStore": "Хранилище ключей заблокировано: ключ шифрования не подходит к сохранённым данным. Верните прежнюю переменную SECRETS_KEY (или файл secrets.key). Данные не изменены.", "pnChangeTitle": "Сменить мастер-пароль", "pnNewPw": "Новый мастер-пароль (не короче 12 символов)", "pnChangeBtn": "Сменить мастер-пароль", "pnChanged": "Мастер-пароль изменён. Дальше вводите новый.", "pnImported": "Импортировано из Variables: {n}. Теперь удалите эти переменные в Railway: в защищённом режиме они не используются.", "pnImportNone": "В Variables нет ключей, которых ещё нет в панели.", "pnTgNote": "В защищённом режиме токен и Chat ID Telegram хранятся только на сервере: введите их во вкладке «Оплата и API» → «Ключи и пароли». Хранение токена в браузере отключено.", "pnTgOpen": "Открыть ключи Telegram", "pnTgTest": "Отправить тест с сервера", "pnTgTestOk": "Тестовое сообщение отправлено.", "pnTgTestFail": "Telegram не принял сообщение. Проверьте токен и Chat ID (нажмите «Start» у бота).", "pnTgNone": "Telegram на сервере не настроен.", "pnTgWipe": "Удалить старый токен Telegram из этого браузера", "pnTgWiped": "Токен Telegram удалён из браузера.", "pnKeySource": "Ключ шифрования: {src}"});
+        Object.assign(MSG.en, {"pnGuard": "Protected mode: keys are stored on the server encrypted, the master password is requested for every action and is never remembered.", "pnTitle": "Confirm the master password", "pnHint": "This is the administrator password (ADMIN_TOKEN). The server checks it on every action and the browser never stores it.", "pnOk": "Confirm", "pnCancel": "Cancel", "pnPwPlaceholder": "Master password", "pnWrong": "Wrong master password. Try again.", "pnTooMany": "Too many wrong attempts. Wait {min} min. and try again.", "pnNeedSetup": "The master password is not set yet. Set it in the \"Payments & API\" tab (the setup code is in the server log).", "pnShowBanks": "Show bank status", "pnShowOrders": "Show orders", "pnHideOrders": "Hide orders", "pnOrdersHint": "Orders contain customer data, so they are shown only after the master password and hide themselves after 3 minutes.", "pnSecretsTitle": "Keys and passwords", "pnSecretsHint": "Groq, bank and Telegram keys are stored on the server, encrypted. Saved values cannot be shown: you can only replace or delete them. New keys work immediately, no restart.", "pnOpen": "Open key settings", "pnClose": "Close", "pnSave": "Save", "pnImport": "Import from Railway Variables", "pnSet": "set", "pnNotSet": "not set", "pnDelete": "delete", "pnKeepPh": "•••••• leave empty to keep", "pnNewPh": "paste the value", "pnNothing": "Nothing to save: enter at least one value or tick \"delete\".", "pnSaved": "Saved: {n}. Applied without a restart.", "pnWarnings": "Please note", "pnSetupTitle": "First setup: master password", "pnSetupHint": "The setup code is shown in the server log (Railway → Deploy Logs, the \"Setup code\" line). Choose a master password of at least 12 characters: it replaces ADMIN_TOKEN and cannot be recovered.", "pnSetupCode": "Setup code", "pnSetupPw": "New master password", "pnSetupPw2": "Repeat the master password", "pnSetupBtn": "Set master password", "pnSetupDone": "Master password set. You can now enter the keys.", "pnBadCode": "Wrong setup code.", "pnWeak": "The master password is too weak or too short (at least 12 characters).", "pnMismatch": "The passwords do not match.", "pnLockedStore": "The key store is locked: the encryption key does not match the saved data. Restore the previous SECRETS_KEY variable (or the secrets.key file). Nothing was changed.", "pnChangeTitle": "Change the master password", "pnNewPw": "New master password (at least 12 characters)", "pnChangeBtn": "Change master password", "pnChanged": "Master password changed. Use the new one from now on.", "pnImported": "Imported from Variables: {n}. Now delete these variables in Railway: they are not used in protected mode.", "pnImportNone": "Variables contain no keys that are missing in the panel.", "pnTgNote": "In protected mode the Telegram token and Chat ID are stored only on the server: enter them in \"Payments & API\" → \"Keys and passwords\". Storing the token in the browser is disabled.", "pnTgOpen": "Open Telegram keys", "pnTgTest": "Send a test from the server", "pnTgTestOk": "Test message sent.", "pnTgTestFail": "Telegram rejected the message. Check the token and Chat ID (press \"Start\" on the bot).", "pnTgNone": "Telegram is not configured on the server.", "pnTgWipe": "Remove the old Telegram token from this browser", "pnTgWiped": "The Telegram token was removed from this browser.", "pnKeySource": "Encryption key: {src}"});
+
         function msg(key, vars) {
             let s = (MSG[currentLang] && MSG[currentLang][key]) || MSG.ru[key] || key;
             if (vars) Object.keys(vars).forEach(k => { s = s.split('{' + k + '}').join(vars[k]); });
@@ -1615,6 +1630,7 @@
 
         /* ---------- Telegram и журнал ---------- */
         function sendTelegramMessage(text, force) {
+            if (isPanel()) return; // в защищённом режиме уведомления шлёт только сервер, токена в браузере нет
             const s = state.settings || {};
             if (!force && s.tgAlerts !== true) return;
             if (!s.tgToken || !s.tgChatId) return;
@@ -1677,6 +1693,9 @@
         const SRV_TOKEN_KEY = 'guldgomi_srv_admin_token';
         const JSON_HEADERS = { 'Content-Type': 'application/json' };
         let serverCfg = null, serverCfgAt = 0, srvToken = '';
+        // Режим сервера: panel (ключи в панели, мастер-пароль при каждом действии) или env (прежний режим). null — ещё не выяснили
+        let panelInfo = null, panelModePromise = null, secretsView = null, pnResult = '', srvOrdersLoaded = false, ordersHideTimer = null, secretsHideTimer = null;
+        const isPanel = () => !!(panelInfo && panelInfo.mode === 'panel');
         try { srvToken = sessionStorage.getItem(SRV_TOKEN_KEY) || ''; } catch (e) {}
 
         // Адрес сервера подставляет сам сервер в константу ASSISTANT_API_URL (ниже, в блоке ассистента)
@@ -2451,6 +2470,8 @@
 
         function switchAdminTab(tabId, btn) {
             if (!can(tabId)) return;
+            // Защищённый режим: уходя с вкладки «Оплата и API», закрываем форму ключей и статус банков — при возврате снова нужен мастер-пароль
+            if (isPanel() && tabId !== 'apiTab' && (secretsView || srvPayments)) closeSecretsView();
             document.querySelectorAll('.admin-section').forEach(sec => sec.classList.remove('active'));
             document.querySelectorAll('.admin-tab-btn').forEach(b => b.classList.remove('active'));
             byId(tabId).classList.add('active');
@@ -2461,6 +2482,7 @@
             }
             if (tabId === 'ordersAdminTab') { renderServerBoxes(); refreshAdminOrders(); }
             if (tabId === 'apiTab') renderGatewayPanel();
+            if (tabId === 'notifTab') { ensurePanelMode(); applyTelegramPanelMode(); }
         }
 
         /* ---------- авторизация ---------- */
@@ -2967,6 +2989,7 @@
 
         function srvSetToken(t) {
             srvToken = t || '';
+            if (isPanel()) return; // в защищённом режиме пароль никогда не попадает в хранилище браузера
             try { if (srvToken) sessionStorage.setItem(SRV_TOKEN_KEY, srvToken); else sessionStorage.removeItem(SRV_TOKEN_KEY); } catch (e) {}
         }
         // Запрос к админ-API сервера. Пароль живёт только в этой вкладке браузера (sessionStorage) и никуда не сохраняется.
@@ -2974,11 +2997,17 @@
             const r = await srvFetch('/api/v1/admin' + path, {
                 method, headers: Object.assign({ Authorization: 'Bearer ' + srvToken }, body ? JSON_HEADERS : {}), body: body ? JSON.stringify(body) : undefined
             }, 20000);
+            if (isPanel()) {
+                // в защищённом режиме 401/409/429 означают проблему с мастер-паролем: withMaster() запросит пароль заново
+                if (r.status === 401 || r.status === 429 || (r.status === 409 && r.data && r.data.error === 'setup_required')) throw new MasterError(r.status, r.data);
+                return r;
+            }
             if (r.status === 401) { srvSetToken(''); srvPayments = null; renderServerBoxes(); }
             return r;
         }
 
         function srvBoxHtml() {
+            if (isPanel()) return '<div class="srv-box ok">🔐 ' + esc(msg('pnGuard')) + '</div>';
             if (!serverBase()) return '<div class="srv-note">' + esc(msg('srvNoServer')) + '</div>';
             if (srvToken) return '<div class="srv-box ok">✅ ' + esc(msg('srvConnected')) + ' <button type="button" class="btn btn-outline btn-sm" data-srv="disconnect">' + esc(msg('srvDisconnect')) + '</button></div>';
             return '<div class="srv-box"><label>' + esc(msg('srvTokenLabel')) + '</label>' +
@@ -2986,7 +3015,7 @@
                 '<button type="button" class="btn btn-sm" data-srv="connect">' + esc(msg('srvConnect')) + '</button></div>' +
                 '<div class="srv-note">' + esc(msg('srvTokenHint')) + '</div></div>';
         }
-        function renderServerBoxes() { ['srvBoxPay', 'srvBoxOrders'].forEach(id => { const el = byId(id); if (el) el.innerHTML = srvBoxHtml(); }); }
+        function renderServerBoxes() { ensurePanelMode(); ['srvBoxPay', 'srvBoxOrders'].forEach(id => { const el = byId(id); if (el) el.innerHTML = srvBoxHtml(); }); }
 
         async function srvConnect(token) {
             token = String(token || '').trim();
@@ -3006,6 +3035,7 @@
         /* --- платёжные шлюзы и каталог --- */
         async function renderGatewayPanel() {
             renderServerBoxes();
+            renderSecretsPanel();
             const el = byId('gatewayPanel');
             if (!el) return;
             if (!serverBase()) { el.innerHTML = ''; return; }
@@ -3013,6 +3043,7 @@
             if (srvToken && !srvPayments) { const r = await srvAdmin('GET', '/payments'); if (r.ok) srvPayments = r.data; }
             const s = state.settings || {};
             let h = '<h4 style="margin-bottom:0.5rem; font-size:1.1rem;">' + esc(msg('gwTitle')) + '</h4><div class="srv-note" style="margin-bottom:0.75rem;">' + esc(msg('gwHint')) + '</div>';
+            if (isPanel() && !srvPayments) h += '<div style="margin-bottom:0.75rem;"><button type="button" class="btn btn-outline btn-sm" data-pn="paystatus">🔐 ' + esc(msg('pnShowBanks')) + '</button></div>';
             if (!serverCfg) h += '<div class="srv-note">' + esc(msg('gwNoServer')) + '</div>';
             else {
                 h += ONLINE_GATEWAYS.map(id => {
@@ -3053,10 +3084,11 @@
         }
 
         async function srvSyncProducts(silent) {
-            if (!srvToken) { if (!silent) alert(msg('srvNeedToken')); return false; }
+            if (!isPanel() && !srvToken) { if (!silent) alert(msg('srvNeedToken')); return false; }
             const products = catalogPayload();
             if (!products.length) return false;
-            const r = await srvAdmin('POST', '/products/sync', { products });
+            const r = await withMaster(() => srvAdmin('POST', '/products/sync', { products }));
+            if (!r) return false; // отменили ввод мастер-пароля
             if (r.ok) { srvSyncSig = JSON.stringify(products); if (!silent) alert(msg('catSynced')); updateCatalogBadge(); return true; }
             if (!silent) alert(msg('serverErr'));
             return false;
@@ -3072,7 +3104,8 @@
         }
 
         async function srvCheckGateway(name) {
-            const r = await srvAdmin('POST', '/payments/' + encodeURIComponent(name) + '/check');
+            const r = await withMaster(() => srvAdmin('POST', '/payments/' + encodeURIComponent(name) + '/check'));
+            if (!r) return;
             if (!r.ok) { alert(msg('serverErr')); return; }
             alert(r.data && r.data.ok ? msg('gwCheckOk') + (r.data.mode ? ' (' + r.data.mode + ')' : '') : msg('gwCheckFail') + ((r.data && r.data.error) || ''));
         }
@@ -3120,24 +3153,35 @@
             renderServerBoxes();
             const body = byId('ordersAdminBody');
             if (!body) return;
-            if (!srvToken) { body.innerHTML = ''; return; }
+            if (!isPanel() && !srvToken) { body.innerHTML = ''; return; }
+            if (isPanel() && !srvOrdersLoaded) {
+                body.innerHTML = '<div style="margin:1rem 0;"><button type="button" class="btn btn-sm" data-ord="refresh">🔐 ' + esc(msg('pnShowOrders')) + '</button><div class="srv-note" style="margin-top:0.5rem;">' + esc(msg('pnOrdersHint')) + '</div>' +
+                    (srvOrdersError ? '<div class="srv-note warn">' + esc(srvOrdersError) + '</div>' : '') + '</div>';
+                return;
+            }
             const opts = [['active', 'fActive'], ['pending', 'fPending'], ['shipped', 'fShipped'], ['done', 'fDone'], ['closed', 'fClosed'], ['all', 'fAll']];
             const list = srvOrders.filter(FILTERS[srvOrdersFilter] || FILTERS.all);
             body.innerHTML = '<div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center; margin:1rem 0;">' +
                 '<select data-ord-filter style="padding:0.45rem 0.6rem; border-radius:0.6rem; border:1px solid var(--border);">' + opts.map(([k, l]) => '<option value="' + k + '"' + (k === srvOrdersFilter ? ' selected' : '') + '>' + esc(msg(l)) + ' (' + srvOrders.filter(FILTERS[k]).length + ')</option>').join('') + '</select>' +
-                '<button type="button" class="btn btn-outline btn-sm" data-ord="refresh">' + esc(msg('ordRefresh')) + '</button></div>' +
+                '<button type="button" class="btn btn-outline btn-sm" data-ord="refresh">' + esc(msg('ordRefresh')) + '</button>' + (isPanel() ? '<button type="button" class="btn btn-outline btn-sm" data-ord="hide">' + esc(msg('pnHideOrders')) + '</button>' : '') + '</div>' +
                 (srvOrdersError ? '<div class="srv-note warn">' + esc(srvOrdersError) + '</div>' : '') +
                 (srvOrdersLoading && !srvOrders.length ? '<p class="srv-note">' + esc(msg('ordLoading')) + '</p>' : (list.length ? list.map(ordCardHtml).join('') : '<p class="srv-note">' + esc(msg('ordNone')) + '</p>'));
         }
 
-        async function refreshAdminOrders() {
-            if (!srvToken) { renderOrdersAdmin(); return; }
+        function hideOrdersPanel() { srvOrders = []; srvOrdersLoaded = false; srvOrdersError = ''; clearTimeout(ordersHideTimer); renderOrdersAdmin(); }
+        // Защищённый режим: заказы сами скрываются через 3 минуты без действий
+        function scheduleOrdersHide() { clearTimeout(ordersHideTimer); if (isPanel()) ordersHideTimer = setTimeout(hideOrdersPanel, 180000); }
+
+        async function refreshAdminOrders(userInitiated) {
+            // В защищённом режиме мастер-пароль запрашивается только по нажатию кнопки, а не при открытии вкладки
+            if (isPanel() && !userInitiated) { renderOrdersAdmin(); return; }
+            if (!isPanel() && !srvToken) { renderOrdersAdmin(); return; }
             srvOrdersLoading = true; srvOrdersError = '';
             renderOrdersAdmin();
             try {
-                const r = await srvAdmin('GET', '/orders');
-                if (r.ok && Array.isArray(r.data)) srvOrders = r.data;
-                else if (r.status !== 401) srvOrdersError = r.status === 404 ? msg('srvNoAdmin') : msg('serverErr');
+                const r = await withMaster(() => srvAdmin('GET', '/orders'));
+                if (r && r.ok && Array.isArray(r.data)) { srvOrders = r.data; srvOrdersLoaded = true; scheduleOrdersHide(); }
+                else if (r && r.status !== 401) srvOrdersError = r.status === 404 ? msg('srvNoAdmin') : msg('serverErr');
             } catch (e) { srvOrdersError = msg('serverErr'); }
             srvOrdersLoading = false;
             renderOrdersAdmin();
@@ -3153,37 +3197,245 @@
 
         async function ordAction(act, card, btn) {
             const id = card && card.getAttribute('data-id');
+            const A = (m, p, b) => withMaster(() => srvAdmin(m, p, b)); // в режиме env — прямой вызов
             let r;
-            if (act === 'stage') r = await srvAdmin('POST', '/orders/' + encodeURIComponent(id) + '/stage', { stage: btn.getAttribute('data-stage') });
-            else if (act === 'paid') r = await srvAdmin('POST', '/orders/' + encodeURIComponent(id) + '/paid', {});
+            if (act === 'stage') r = await A('POST', '/orders/' + encodeURIComponent(id) + '/stage', { stage: btn.getAttribute('data-stage') });
+            else if (act === 'paid') r = await A('POST', '/orders/' + encodeURIComponent(id) + '/paid', {});
             else if (act === 'tracking') {
                 const v = k => (card.querySelector('[data-field="' + k + '"]') || {}).value || '';
-                r = await srvAdmin('POST', '/orders/' + encodeURIComponent(id) + '/tracking', { courier: v('courier'), code: v('code'), url: v('url'), note: v('note') });
+                r = await A('POST', '/orders/' + encodeURIComponent(id) + '/tracking', { courier: v('courier'), code: v('code'), url: v('url'), note: v('note') });
             }
             if (!r) return;
-            if (r.ok) { replaceOrder(r.data); if (act === 'tracking') toast(msg('ordSaved')); return; }
+            if (r.ok) { replaceOrder(r.data); scheduleOrdersHide(); if (act === 'tracking') toast(msg('ordSaved')); return; }
             const code = r.data && r.data.error;
             if (code === 'payment_not_final' || code === 'payment_invalid') alert(msg('ordPaymentNotFinal'));
             else if (code === 'bad_url') alert(msg('ordBadUrl'));
             else if (r.status !== 401) alert(msg('serverErr'));
         }
 
+
+        /* ---------- защищённый режим: мастер-пароль при каждом действии, ключи на сервере ---------- */
+        class MasterError extends Error { constructor(status, data) { super('master ' + status); this.status = status; this.data = data || {}; } }
+
+        async function detectPanelMode() {
+            try {
+                const r = await srvFetch('/api/v1/admin/mode', null, 8000);
+                if (r.ok && r.data && r.data.mode === 'panel') {
+                    panelInfo = r.data; srvToken = '';
+                    try { sessionStorage.removeItem(SRV_TOKEN_KEY); } catch (e) {}
+                } else if (r.status === 404) panelInfo = { mode: 'env' };
+            } catch (e) { /* сервер недоступен: попробуем при следующей отрисовке */ }
+        }
+        function ensurePanelMode() {
+            if (panelInfo || !serverBase() || panelModePromise) return;
+            panelModePromise = detectPanelMode().then(() => {
+                panelModePromise = null;
+                if (!panelInfo) return;
+                renderServerBoxes(); renderGatewayPanel(); renderOrdersAdmin(); applyTelegramPanelMode();
+            });
+        }
+
+        // Окно ввода мастер-пароля. Возвращает строку или null (отмена). Пароль живёт только в этой переменной на время действия
+        function askMasterPassword(note) {
+            return new Promise(resolve => {
+                const ov = document.createElement('div');
+                ov.className = 'pn-overlay';
+                ov.innerHTML = '<div class="pn-dialog" role="dialog" aria-modal="true"><h4>🔐 ' + esc(msg('pnTitle')) + '</h4><p class="srv-note">' + esc(msg('pnHint')) + '</p>' +
+                    (note ? '<p class="srv-note warn" id="pnNote">' + esc(note) + '</p>' : '') +
+                    '<input type="password" id="pnPwInput" autocomplete="off" spellcheck="false" placeholder="' + esc(msg('pnPwPlaceholder')) + '">' +
+                    '<div class="pn-actions"><button type="button" class="btn btn-outline btn-sm" data-pn-cancel>' + esc(msg('pnCancel')) + '</button><button type="button" class="btn btn-sm" data-pn-ok>' + esc(msg('pnOk')) + '</button></div></div>';
+                document.body.appendChild(ov);
+                const inp = ov.querySelector('input');
+                inp.focus();
+                const done = v => { inp.value = ''; ov.remove(); document.removeEventListener('keydown', onKey, true); resolve(v); };
+                const onKey = e => {
+                    if (e.key === 'Escape') { e.preventDefault(); done(null); }
+                    else if (e.key === 'Enter' && e.target === inp) { e.preventDefault(); if (inp.value) done(inp.value); }
+                };
+                ov.addEventListener('click', e => {
+                    if (e.target.hasAttribute('data-pn-ok')) { if (inp.value) done(inp.value); }
+                    else if (e.target.hasAttribute('data-pn-cancel') || e.target === ov) done(null);
+                });
+                document.addEventListener('keydown', onKey, true);
+            });
+        }
+
+        // Выполняет действие с админ-API. В режиме panel запрашивает мастер-пароль КАЖДЫЙ раз, держит его только на время действия
+        // и забывает сразу после. Вернёт результат действия или null, если ввод отменили.
+        async function withMaster(fn) {
+            if (!isPanel()) return fn();
+            let note = '';
+            for (let attempt = 0; attempt < 5; attempt++) {
+                const pw = await askMasterPassword(note);
+                if (pw === null) return null;
+                srvToken = pw;
+                try { return await fn(); }
+                catch (e) {
+                    if (!(e instanceof MasterError)) throw e;
+                    if (e.status === 401) { note = msg('pnWrong'); continue; }
+                    if (e.status === 409) { panelInfo.setupRequired = true; renderSecretsPanel(); alert(msg('pnNeedSetup')); return null; }
+                    alert(msg('pnTooMany', { min: Math.max(1, Math.ceil((e.data.retryAfterSec || 60) / 60)) }));
+                    return null;
+                } finally { srvToken = ''; }
+            }
+            return null;
+        }
+
+        function closeSecretsView() { secretsView = null; pnResult = ''; srvPayments = null; clearTimeout(secretsHideTimer); renderSecretsPanel(); if (byId('gatewayPanel') && byId('gatewayPanel').innerHTML) renderGatewayPanel(); }
+        // Форма ключей и статус банков сами закрываются через 3 минуты
+        function scheduleSecretsHide() { clearTimeout(secretsHideTimer); secretsHideTimer = setTimeout(closeSecretsView, 180000); }
+
+        function renderSecretsPanel() {
+            const el = byId('secretsPanel');
+            if (!el) return;
+            if (!isPanel()) { el.innerHTML = ''; return; }
+            let h = '<h4 style="margin-bottom:0.5rem; font-size:1.1rem;">🔑 ' + esc(msg('pnSecretsTitle')) + '</h4><div class="srv-note" style="margin-bottom:0.75rem;">' + esc(msg('pnSecretsHint')) + '</div>';
+            if (pnResult) h += '<div class="pn-result">' + pnResult + '</div>';
+            if (panelInfo.locked || (secretsView && secretsView.locked)) h += '<div class="srv-note warn">⚠️ ' + esc(msg('pnLockedStore')) + '</div>';
+            else if (panelInfo.setupRequired) {
+                h += '<div class="gw-card"><strong>' + esc(msg('pnSetupTitle')) + '</strong><div class="srv-note" style="margin:0.4rem 0 0.7rem;">' + esc(msg('pnSetupHint')) + '</div>' +
+                    '<div class="pn-field"><label>' + esc(msg('pnSetupCode')) + '</label><input type="text" autocomplete="off" spellcheck="false" data-pn-setup="code" placeholder="XXXXX-XXXXX"></div>' +
+                    '<div class="pn-field"><label>' + esc(msg('pnSetupPw')) + '</label><input type="password" autocomplete="new-password" data-pn-setup="pw"></div>' +
+                    '<div class="pn-field"><label>' + esc(msg('pnSetupPw2')) + '</label><input type="password" autocomplete="new-password" data-pn-setup="pw2"></div>' +
+                    '<button type="button" class="btn btn-sm" data-pn="setup">' + esc(msg('pnSetupBtn')) + '</button></div>';
+            } else if (!secretsView) {
+                h += '<button type="button" class="btn btn-sm" data-pn="open">🔐 ' + esc(msg('pnOpen')) + '</button>';
+            } else {
+                h += secretsView.groups.map(g => '<div class="gw-card"><div class="gw-head"><strong>' + esc(g.title) + '</strong></div>' + g.fields.map(f =>
+                    '<div class="pn-field"><label>' + esc(f.label) + ' <span class="ord-badge ' + (f.set ? 'ok' : 'warn') + '">' + esc(f.set ? msg('pnSet') : msg('pnNotSet')) + '</span></label>' +
+                    (f.multiline
+                        ? '<textarea rows="4" spellcheck="false" autocomplete="off" data-pn-field="' + esc(f.name) + '" placeholder="' + esc(f.set ? msg('pnKeepPh') : msg('pnNewPh')) + '"></textarea>'
+                        : '<input type="password" autocomplete="off" spellcheck="false" data-pn-field="' + esc(f.name) + '" placeholder="' + esc(f.set ? msg('pnKeepPh') : msg('pnNewPh')) + '">') +
+                    (f.hint ? '<div class="srv-note">' + esc(f.hint) + '</div>' : '') +
+                    (f.set ? '<label class="pn-del"><input type="checkbox" data-pn-del="' + esc(f.name) + '"> ' + esc(msg('pnDelete')) + '</label>' : '') + '</div>').join('') + '</div>').join('');
+                h += '<div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:1rem;"><button type="button" class="btn btn-sm" data-pn="save">💾 ' + esc(msg('pnSave')) + '</button>' +
+                    '<button type="button" class="btn btn-outline btn-sm" data-pn="import">' + esc(msg('pnImport')) + '</button>' +
+                    '<button type="button" class="btn btn-outline btn-sm" data-pn="close">' + esc(msg('pnClose')) + '</button></div>' +
+                    '<div class="gw-card"><strong>' + esc(msg('pnChangeTitle')) + '</strong><div class="pn-field" style="margin-top:0.5rem;"><label>' + esc(msg('pnNewPw')) + '</label><input type="password" autocomplete="new-password" data-pn-chpw="pw"></div>' +
+                    '<div class="pn-field"><label>' + esc(msg('pnSetupPw2')) + '</label><input type="password" autocomplete="new-password" data-pn-chpw="pw2"></div>' +
+                    '<button type="button" class="btn btn-outline btn-sm" data-pn="chpw">' + esc(msg('pnChangeBtn')) + '</button></div>' +
+                    '<div class="srv-note">' + esc(msg('pnKeySource', { src: secretsView.keySource === 'env' ? 'SECRETS_KEY' : 'secrets.key' })) + '</div>';
+            }
+            el.innerHTML = h;
+        }
+
+        function pnVal(sel) { const e = document.querySelector('#secretsPanel ' + sel); return e ? e.value : ''; }
+        function pnAfterSave(data, extra) {
+            if (data && data.groups) { secretsView = data; scheduleSecretsHide(); }
+            pnResult = extra || '';
+            srvPayments = null;
+            loadServerConfig(true).then(() => renderGatewayPanel());
+            renderSecretsPanel();
+        }
+        function pnApiError(r) {
+            const d = r.data || {};
+            if (d.error === 'weak_password') alert(msg('pnWeak'));
+            else if (d.message) alert(d.message);
+            else alert(msg('serverErr'));
+        }
+
+        async function pnAction(act) {
+            if (act === 'setup') {
+                const code = pnVal('[data-pn-setup="code"]').trim(), pw = pnVal('[data-pn-setup="pw"]'), pw2 = pnVal('[data-pn-setup="pw2"]');
+                if (pw !== pw2) { alert(msg('pnMismatch')); return; }
+                if (pw.length < 12) { alert(msg('pnWeak')); return; }
+                const r = await srvFetch('/api/v1/admin/setup', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ code, password: pw }) }, 20000);
+                if (r.ok) { panelInfo.setupRequired = false; alert(msg('pnSetupDone')); renderSecretsPanel(); }
+                else if (r.status === 403) alert(msg('pnBadCode'));
+                else if (r.status === 429) alert(msg('pnTooMany', { min: Math.max(1, Math.ceil(((r.data || {}).retryAfterSec || 60) / 60)) }));
+                else pnApiError(r);
+                return;
+            }
+            if (act === 'open') {
+                const r = await withMaster(() => srvAdmin('GET', '/secrets'));
+                if (r && r.ok) { secretsView = r.data; pnResult = ''; renderSecretsPanel(); scheduleSecretsHide(); } else if (r) pnApiError(r);
+                return;
+            }
+            if (act === 'close') { closeSecretsView(); return; }
+            if (act === 'save') {
+                const changes = {};
+                document.querySelectorAll('#secretsPanel [data-pn-field]').forEach(inp => { const v = inp.value.trim(); if (v) changes[inp.getAttribute('data-pn-field')] = inp.value; });
+                document.querySelectorAll('#secretsPanel [data-pn-del]').forEach(c => { if (c.checked) changes[c.getAttribute('data-pn-del')] = null; });
+                if (!Object.keys(changes).length) { alert(msg('pnNothing')); return; }
+                const r = await withMaster(() => srvAdmin('PUT', '/secrets', { changes }));
+                if (!r) return;
+                if (r.ok) {
+                    const warn = (r.data.warnings || []).length ? '<br><strong>' + esc(msg('pnWarnings')) + ':</strong><br>' + r.data.warnings.map(esc).join('<br>') : '';
+                    pnAfterSave(r.data, '✅ ' + esc(msg('pnSaved', { n: (r.data.saved || []).length })) + warn);
+                } else pnApiError(r);
+                return;
+            }
+            if (act === 'import') {
+                const r = await withMaster(() => srvAdmin('POST', '/secrets/import-env'));
+                if (!r) return;
+                if (r.ok) pnAfterSave(r.data, (r.data.imported || []).length ? '✅ ' + esc(msg('pnImported', { n: r.data.imported.join(', ') })) : esc(msg('pnImportNone')));
+                else pnApiError(r);
+                return;
+            }
+            if (act === 'chpw') {
+                const pw = pnVal('[data-pn-chpw="pw"]'), pw2 = pnVal('[data-pn-chpw="pw2"]');
+                if (pw !== pw2) { alert(msg('pnMismatch')); return; }
+                if (pw.length < 12) { alert(msg('pnWeak')); return; }
+                const r = await withMaster(() => srvAdmin('POST', '/password', { newPassword: pw }));
+                if (!r) return;
+                if (r.ok) { secretsView = null; pnResult = '✅ ' + esc(msg('pnChanged')); renderSecretsPanel(); } else pnApiError(r);
+                return;
+            }
+            if (act === 'paystatus') {
+                const r = await withMaster(() => srvAdmin('GET', '/payments'));
+                if (r && r.ok) { srvPayments = r.data; renderGatewayPanel(); scheduleSecretsHide(); } else if (r) pnApiError(r);
+                return;
+            }
+            if (act === 'tgtest') {
+                const r = await withMaster(() => srvAdmin('POST', '/telegram/test'));
+                if (!r) return;
+                if (r.ok && r.data && r.data.ok) alert(msg('pnTgTestOk'));
+                else if (r.status === 409) alert(msg('pnTgNone'));
+                else alert(msg('pnTgTestFail'));
+                return;
+            }
+            if (act === 'tgopen') { switchAdminTab('apiTab', byId('tabApi')); return; }
+            if (act === 'tgwipe') {
+                if (state.settings) { state.settings.tgToken = ''; state.settings.tgChatId = ''; state.settings.tgAlerts = false; persist(); }
+                const a = byId('settingTgToken'), b = byId('settingTgChatId'), c = byId('toggleTgAlerts');
+                if (a) a.value = ''; if (b) b.value = ''; if (c) c.checked = false;
+                alert(msg('pnTgWiped')); applyTelegramPanelMode();
+            }
+        }
+
+        // Вкладка Telegram: в защищённом режиме поля токена в браузере скрыты, токен хранится на сервере
+        function applyTelegramPanelMode() {
+            const pn = isPanel();
+            [['settingTgToken', '.form-group'], ['settingTgChatId', '.form-group'], ['toggleTgAlerts', 'label']].forEach(([id, sel]) => { const el = byId(id), box = el && el.closest(sel); if (box) box.style.display = pn ? 'none' : ''; });
+            ['btnSaveTg', 'btnTestTg'].forEach(id => { const b = byId(id); if (b) b.style.display = pn ? 'none' : ''; });
+            const note = byId('tgPanelNote');
+            if (!note) return;
+            if (!pn) { note.innerHTML = ''; return; }
+            const old = !!(state.settings && (state.settings.tgToken || state.settings.tgChatId));
+            note.innerHTML = '<div class="srv-box">' + esc(msg('pnTgNote')) + '<div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-top:0.6rem;">' +
+                '<button type="button" class="btn btn-sm" data-pn="tgopen">' + esc(msg('pnTgOpen')) + '</button>' +
+                '<button type="button" class="btn btn-outline btn-sm" data-pn="tgtest">🔐 ' + esc(msg('pnTgTest')) + '</button>' +
+                (old ? '<button type="button" class="btn btn-outline btn-sm" data-pn="tgwipe">' + esc(msg('pnTgWipe')) + '</button>' : '') + '</div></div>';
+        }
+
         // Один обработчик на всю админку: кнопки помечены data-атрибутами (без onclick со вставкой данных)
         (function bindAdminDelegates() {
             const root = byId('adminDashboard');
             root.addEventListener('click', e => {
-                const btn = e.target.closest('[data-srv],[data-ord],[data-gw]');
+                const btn = e.target.closest('[data-srv],[data-ord],[data-gw],[data-pn]');
                 if (!btn || btn.disabled) return;
                 if (btn.hasAttribute('data-srv')) {
                     const act = btn.getAttribute('data-srv');
                     if (act === 'disconnect') srvDisconnect();
                     else { const inp = btn.closest('.srv-box').querySelector('input'); srvConnect(inp && inp.value); }
+                } else if (btn.hasAttribute('data-pn')) {
+                    pnAction(btn.getAttribute('data-pn'), btn);
                 } else if (btn.hasAttribute('data-gw')) {
                     const act = btn.getAttribute('data-gw');
                     if (act === 'sync') srvSyncProducts(false); else if (act === 'check') srvCheckGateway(btn.getAttribute('data-name'));
                 } else {
                     const act = btn.getAttribute('data-ord');
-                    if (act === 'refresh') refreshAdminOrders(); else ordAction(act, btn.closest('.ord-card'), btn);
+                    if (act === 'refresh') refreshAdminOrders(true); else if (act === 'hide') hideOrdersPanel(); else ordAction(act, btn.closest('.ord-card'), btn);
                 }
             });
             root.addEventListener('change', e => {
@@ -3248,7 +3500,7 @@
 
             const clone = document.documentElement.cloneNode(true);
             ['adminProductList', 'adminsListContainer', 'securityLogContainer', 'adminReviewsList', 'adminChatSessionsList', 'adminChatMessages', 'customerChatMessages',
-             'customerOrdersList', 'customerProducts', 'reviewsList', 'heroGalleryGrid', 'prodGalleryGrid', 'cartItemsContainer', 'awLog', 'awChips', 'ordersAdminBody', 'gatewayPanel', 'srvBoxPay', 'srvBoxOrders'].forEach(id => {
+             'customerOrdersList', 'customerProducts', 'reviewsList', 'heroGalleryGrid', 'prodGalleryGrid', 'cartItemsContainer', 'awLog', 'awChips', 'ordersAdminBody', 'gatewayPanel', 'secretsPanel', 'tgPanelNote', 'srvBoxPay', 'srvBoxOrders'].forEach(id => {
                 const el = clone.querySelector('#' + id); if (el) el.innerHTML = '';
             });
             clone.querySelectorAll('.view').forEach(v => { v.style.display = 'none'; });

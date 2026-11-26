@@ -224,6 +224,16 @@ function createAssistantFromConfig(cfg) {
   return assistant;
 }
 
+/** Проверка настроек ассистента одним коротким запросом (без создания ассистента): { ok, skipped?, status?, message? } */
+async function probeAssistantConfig(a) {
+  if (!a || !a.apiKey) return { ok: true, skipped: true };
+  try {
+    const client = require('./groq-client').makeGroqClient({ apiKey: a.apiKey, fallbackModels: a.fallbackModels || [], ...(a.baseUrl ? { baseUrl: a.baseUrl } : {}) });
+    const r = await client.messages.create({ model: a.model, max_tokens: 20, system: [{ type: 'text', text: 'Ответь одним словом: ок' }], messages: [{ role: 'user', content: 'проверка' }] });
+    return { ok: !!(r && r.content && r.content.length) };
+  } catch (e) { return { ok: false, status: e && e.status, message: explainAiError(e) }; }
+}
+
 // Понятное объяснение ошибки поставщика ИИ (для журнала и страницы диагностики). Ключи из текста вырезаются.
 function explainAiError(e) {
   const m = String((e && e.message) || e).replace(/gsk_[A-Za-z0-9_-]+/g, '[ключ]');
@@ -242,4 +252,4 @@ function explainAiError(e) {
   return m + (hint ? ' → ' + hint : '');
 }
 
-module.exports = { explainAiError, makeAssistant, createAssistantFromConfig, normalizeHistory, extractContacts, HANDOFF_MARK };
+module.exports = { probeAssistantConfig, explainAiError, makeAssistant, createAssistantFromConfig, normalizeHistory, extractContacts, HANDOFF_MARK };
