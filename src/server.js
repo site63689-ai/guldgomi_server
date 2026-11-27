@@ -16,6 +16,8 @@ const { createAssistantFromConfig, probeAssistantConfig } = require('./assistant
 const { readMode } = require('./mode');
 const { makeRuntime } = require('./runtime');
 const { injectApiUrl } = require('./site');
+const { makeLiveKnowledge, readSupabaseFromHtml } = require('./live-knowledge');
+const { setKnowledgeProvider } = require('./assistant');
 
 // Случайная ошибка в одном запросе не должна ронять весь сервер
 process.on('unhandledRejection', e => console.error('[unhandledRejection]', e && e.stack || e));
@@ -42,6 +44,19 @@ if (MODE === 'panel') {
   auth.ensureSetupCode();
 }
 
+// Живые данные админки (каталог, цены, описания, наличие, доставка) для ИИ-помощника и проверки наличия при заказе.
+// Берутся из той же облачной строки, которую читает витрина. Ключ — публичный ключ витрины из index.html (или SUPABASE_URL/SUPABASE_PUBLISHABLE_KEY).
+const SITE_FILE = path.join(__dirname, '..', 'public', 'index.html');
+const siteRaw = fs.existsSync(SITE_FILE) ? fs.readFileSync(SITE_FILE, 'utf8') : '';
+const liveCfg = bootCfg.live || {};
+const fromHtml = readSupabaseFromHtml(siteRaw);
+const STATIC_MD_FILE = path.join(__dirname, '..', 'knowledge', 'static_public.md');
+const live = liveCfg.disabled ? null : makeLiveKnowledge({
+  url: liveCfg.url || fromHtml.url, key: liveCfg.key || fromHtml.key, ttlMs: liveCfg.ttlMs || 15000,
+  staticMd: fs.existsSync(STATIC_MD_FILE) ? fs.readFileSync(STATIC_MD_FILE, 'utf8') : ''
+});
+if (live && live.enabled) setKnowledgeProvider(() => live.getKnowledge());
+
 const runtime = makeRuntime({
   env: process.env, mode: MODE, store: panel && panel.store,
   factories: { makeBog, makeTbc, makeStripe, makePayments, makeTelegram, createAssistantFromConfig, probeAssistantConfig }
@@ -49,12 +64,11 @@ const runtime = makeRuntime({
 if (panel) panel.runtime = runtime;
 const cfg = runtime.cfg;
 const { payments, telegram } = runtime;
-const service = makeService({ db, cfg, payments, telegram });
+const service = makeService({ db, cfg, payments, telegram, live: live && live.enabled ? live : null });
 // Сайт лежит в public/index.html. Адрес сервера подставляется в страницу автоматически (PUBLIC_BASE_URL или адрес страницы)
-const SITE_FILE = path.join(__dirname, '..', 'public', 'index.html');
 let siteHtml = null;
-if (fs.existsSync(SITE_FILE)) siteHtml = injectApiUrl(fs.readFileSync(SITE_FILE, 'utf8'), cfg.publicBaseUrl);
-const app = createApp({ cfg, service, getAssistant: runtime.getAssistant, panel, siteHtml });
+if (siteRaw) siteHtml = injectApiUrl(siteRaw, cfg.publicBaseUrl);
+const app = createApp({ cfg, service, getAssistant: runtime.getAssistant, panel, siteHtml, liveStats: live ? live.stats : null });
 
 const server = app.listen(cfg.port, () => {
   console.log(`Guldgomi server запущен на порту ${cfg.port}`);
@@ -69,6 +83,8 @@ const server = app.listen(cfg.port, () => {
     if (left.length) console.warn(`⚠️ В Variables найдены ключи, которые в режиме панели игнорируются: ${left.join(', ')}. Перенесите их кнопкой «Импорт из Variables» в админке и удалите из Variables.`);
   }
   // Всё ниже необязательно — это не ошибки
+  console.log('Живые данные админки для ИИ-помощника:', live && live.enabled ? 'включены (обновление каждые ' + Math.round((liveCfg.ttlMs || 15000) / 1000) + ' с, без перезапуска)' : 'выключены — помощник использует knowledge_base.md');
+  console.log('Доступ сотрудников к уведомлениям (STAFF_TOKEN):', cfg.staffToken ? 'включён' : 'выключен');
   console.log('Онлайн-оплата (видна в корзине, если не выключена в админке):', payments.enabledNames().join(', ') || '— (ключи банков не введены)');
   const off = [];
   if (!payments.enabledNames().length) off.push('онлайн-оплата банками');

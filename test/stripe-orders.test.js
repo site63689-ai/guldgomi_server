@@ -224,7 +224,13 @@ test('оплаченный онлайн заказ: после оплаты ви
     assert.equal(t.service.admin.setStage(r.orderId, 'confirmed').display, 'confirmed');
     t.service.admin.setStage(r.orderId, 'cancelled');
     assert.equal(t.sent.filter(s => s[0] === 'send').length, 1, 'владельцу уходит напоминание о возврате');
-    assert.equal(t.service.publicOrderStatus(r.orderId, PHONE).display, 'cancelled');
+    assert.equal(t.service.publicOrderStatus(r.orderId, PHONE).display, 'cancelled_refund_pending', 'оплаченный отменённый заказ ждёт ручного возврата');
+    // Админ вернул деньги в кабинете банка и подтверждает возврат на сайте
+    const after = t.service.admin.confirmRefund(r.orderId);
+    assert.equal(after.display, 'cancelled_refunded');
+    assert.ok(after.refundConfirmedAt);
+    assert.equal(t.service.publicOrderStatus(r.orderId, PHONE).display, 'cancelled_refunded');
+    assert.throws(() => t.service.admin.confirmRefund(r.orderId), e => e.status === 409 && e.code === 'refund_not_needed');
   } finally { t.close(); }
 });
 

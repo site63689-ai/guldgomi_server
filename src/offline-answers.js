@@ -8,6 +8,7 @@ const LANGS = ['ru', 'ka', 'en'];
 const UP = { ru: 'RU', ka: 'KA', en: 'EN' };
 
 const INTENTS = [
+  ['returns', /возврат|вернуть деньг|верните деньг|вернуть заказ|отмен[аиуыеё]|отменить|refund|money back|\breturn|cancel|დაბრუნ|გაუქმ/i],
   ['delivery', /достав|курьер|самовывоз|shipping|deliver|courier|მიწოდ|კურიერ|გადმოგზავნ/i],
   ['payment', /оплат|карт[аойуе]|налич|платёж|платеж|payment|\bpay\b|card|cash|გადახდ|ბარათ|ნაღდი/i],
   ['products', /мёд|мед\b|мёда|меда|товар|цен[ауыё]|стоит|каталог|ассортимент|honey|price|cost|product|catalog|what do you (have|sell)|თაფლ|ფას|პროდუქტ|რა ღირს/i]
@@ -29,7 +30,13 @@ const T = {
     ka: 'შეკვეთის გადახდა შეიძლება კურიერთან მიღებისას, ადგილზე, ასევე ბარათით ონლაინ (TBC Bank, საქართველოს ბანკი, Stripe), თუ მეთოდი ჩართულია. კალათაში ჩანს მხოლოდ ხელმისაწვდომი მეთოდები. ბარათის მონაცემები იწერება ბანკის დაცულ გვერდზე.',
     en: 'You can pay the courier on delivery, pay on site, or pay online by card (TBC Bank, Bank of Georgia, Stripe) when that method is enabled. The cart shows only the available methods. Card details are entered on the bank’s secure page.'
   },
-  products: { ru: 'Наши товары:', ka: 'ჩვენი პროდუქტები:', en: 'Our products:' }
+  products: { ru: 'Наши товары:', ka: 'ჩვენი პროდუქტები:', en: 'Our products:' },
+  oos: { ru: 'нет в наличии', ka: 'არ არის მარაგში', en: 'out of stock' },
+  returns: {
+    ru: 'Отменить заказ можно в разделе «Мои заказы» кнопкой «Отменить заказ и запросить возврат», пока заказ не передан в доставку. Если заказ был оплачен, он получит статус «Отменён — ожидает возврата средств», и сотрудник магазина вернёт деньги в ближайшее время. Если заказ уже в пути или получен, либо нужен возврат товара, откройте вкладку «Поддержка» и нажмите «Позвать оператора».',
+    ka: 'შეკვეთის გაუქმება შეიძლება განყოფილებაში „ჩემი შეკვეთები“ ღილაკით „შეკვეთის გაუქმება და თანხის დაბრუნება“, სანამ შეკვეთა მიწოდებას არ გადაეცემა. თუ შეკვეთა გადახდილია, ის მიიღებს სტატუსს „გაუქმებულია — ელოდება თანხის დაბრუნებას“ და მაღაზიის თანამშრომელი მალე დაგიბრუნებთ თანხას. თუ შეკვეთა უკვე გზაშია ან მიღებულია, ან საჭიროა პროდუქტის დაბრუნება, გახსენით ჩანართი „მხარდაჭერა“ და დააჭირეთ „ოპერატორის მოხმობას“.',
+    en: 'You can cancel an order in “My Orders” with the “Cancel order and request a refund” button while it has not been handed over for delivery. If the order was paid, it gets the status “Cancelled — awaiting refund” and a shop employee will return the money shortly. If the order is already on its way or delivered, or you want to return goods, open the “Support” tab and press “Call operator”.'
+  }
 };
 
 function section(kb, title) {
@@ -59,7 +66,7 @@ function makeOfflineAnswers(kb, contacts = '') {
   while ((m = re.exec(kb))) {
     const names = {};
     for (const l of LANGS) { const n = m[3].match(new RegExp('^Название ' + UP[l] + ':\\s*(.+)$', 'm')); names[l] = n ? n[1].trim() : m[1]; }
-    products.push({ names, price: m[2] });
+    products.push({ names, price: m[2], oos: /^Наличие:\s*нет в наличии/m.test(m[3]) });
   }
 
   function body(intent, lang) {
@@ -68,7 +75,8 @@ function makeOfflineAnswers(kb, contacts = '') {
       return parts.join('\n');
     }
     if (intent === 'payment') return T.payment[lang];
-    if (intent === 'products') return products.length ? T.products[lang] + '\n' + products.map(p => `• ${p.names[lang]} — ${p.price} ₾`).join('\n') : '';
+    if (intent === 'products') return products.length ? T.products[lang] + '\n' + products.map(p => `• ${p.names[lang]} — ${p.price} ₾${p.oos ? ' (' + T.oos[lang] + ')' : ''}`).join('\n') : '';
+    if (intent === 'returns') return T.returns[lang];
     return '';
   }
 

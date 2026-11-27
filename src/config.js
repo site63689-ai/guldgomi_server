@@ -64,6 +64,8 @@ function makeConfig(env = process.env) {
 
   // Слишком короткий токен администратора не принимаем — это защита заказов и клиентов
   const adminTokenRaw = String(env.ADMIN_TOKEN || '');
+  // Необязательный пароль сотрудника (младшие администраторы): только список заказов и отметка «клиент уведомлён»
+  const staffTokenRaw = String(env.STAFF_TOKEN || '');
 
   return {
     port: Number(env.PORT) || 8000,
@@ -73,6 +75,12 @@ function makeConfig(env = process.env) {
     dbPath: env.DB_PATH || path.join(process.cwd(), 'data', 'shop.db'),
     adminToken: adminTokenRaw.length >= 16 ? adminTokenRaw : '',
     adminTokenTooShort: adminTokenRaw.length > 0 && adminTokenRaw.length < 16,
+    staffToken: staffTokenRaw.length >= 16 && staffTokenRaw !== adminTokenRaw ? staffTokenRaw : '',
+    staffTokenTooShort: staffTokenRaw.length > 0 && staffTokenRaw.length < 16,
+    // Антиспам заказов с одного IP: не чаще раза в N секунд и не больше M заказов за 10 минут
+    orderGuard: { minIntervalSec: Math.max(0, Number(env.ORDER_MIN_INTERVAL_SEC) || 30), maxPer10Min: Math.max(1, Number(env.ORDER_MAX_PER_10MIN) || 3) },
+    // Живые данные админки для ИИ-помощника и проверки наличия (по умолчанию адрес и публичный ключ берутся из index.html)
+    live: { url: trimSlash(env.SUPABASE_URL), key: String(env.SUPABASE_PUBLISHABLE_KEY || env.SUPABASE_ANON_KEY || '').trim(), disabled: /^(0|off|false|no)$/i.test(String(env.LIVE_KNOWLEDGE || '').trim()), ttlMs: (Number(env.LIVE_KNOWLEDGE_TTL_SEC) || 15) * 1000 },
     defaultGateway: String(env.DEFAULT_PAYMENT_GATEWAY || '').toLowerCase(),
     telegram: { token: (env.TELEGRAM_BOT_TOKEN || '').trim(), chatId: (env.TELEGRAM_CHAT_ID || '').trim() },
     assistant: makeAssistantConfig(env),
@@ -95,6 +103,7 @@ function configWarnings(cfg) {
   if (!cfg.assistant.apiKey) w.push('GROQ_API_KEY не задан — ИИ-ассистент отключён (в виджете будут контакты поддержки).' + (cfg.assistant.legacyKeyIgnored ? ' Ключи Gemini/Anthropic больше не используются: ассистент работает только через Groq.' : ''));
   if (cfg.adminTokenTooShort) w.push('ADMIN_TOKEN короче 16 символов — админ-API выключен. Задайте длинный случайный пароль.');
   else if (!cfg.adminToken) w.push('ADMIN_TOKEN не задан — админ-API выключен.');
+  if (cfg.staffTokenTooShort) w.push('STAFF_TOKEN короче 16 символов — доступ сотрудников к уведомлениям выключен.');
   return w;
 }
 

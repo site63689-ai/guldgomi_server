@@ -13,10 +13,33 @@ const OFFLINE_METHODS = ['courier', 'cash'];
 const ONLINE_METHODS = ['bog', 'tbc', 'stripe'];
 // Этапы выполнения заказа (их отмечает владелец). Оплата хранится отдельно, в поле status.
 const STAGES = ['new', 'confirmed', 'packing', 'shipped', 'delivered', 'cancelled'];
+// Покупатель может сам отменить заказ только до передачи в доставку
+const CUSTOMER_CANCEL_STAGES = ['new', 'confirmed', 'packing'];
+const CUSTOMER_CANCEL_STATUSES = ['new', 'paid', 'pending_payment'];
+
+// Телефон: только цифры, пробелы, скобки, дефисы, точки и «+» в начале; 9–15 цифр
+function isValidPhone(raw) {
+  const v = String(raw == null ? '' : raw).trim();
+  if (!/^\+?[\d\s().-]+$/.test(v)) return false;
+  const n = v.replace(/\D/g, '').length;
+  return n >= 9 && n <= 15;
+}
 const MAX_QTY = 50;
 const MAX_LINES = 30;
 
-function makeService({ db, cfg, payments, telegram }) {
+function makeService({ db, cfg, payments, telegram, live = null }) {
+  // Уведомление в Telegram, если такой метод есть (в тестах и старых версиях его может не быть)
+  const tg = (name, ...args) => {
+    try {
+      if (!telegram) return;
+      if (typeof telegram[name] === 'function') return telegram[name](...args);
+      // Запасной вариант для старого объекта уведомлений: только напоминание о возврате денег
+      if (name === 'refundNeeded' && typeof telegram.send === 'function') {
+        const o = args[0];
+        telegram.send(`↩️ <b>Требуется возврат средств: заказ ${o.id}</b>\nСумма ${(o.total_tetri / 100).toFixed(2)} ₾ (${o.provider || o.method}). Верните деньги покупателю в кабинете банка и подтвердите возврат в админке.`);
+      }
+    } catch (e) { /* уведомление необязательно */ }
+  };
   const q = {
     product: db.prepare('SELECT * FROM products WHERE id = ? AND active = 1'),
     products: db.prepare('SELECT * FROM products WHERE active = 1 ORDER BY id'),
@@ -29,6 +52,12 @@ function makeService({ db, cfg, payments, telegram }) {
     setStatusAny: db.prepare('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?'),
     setStage: db.prepare('UPDATE orders SET stage = ?, updated_at = ?, shipped_at = COALESCE(?, shipped_at), delivered_at = COALESCE(?, delivered_at) WHERE id = ?'),
     setTracking: db.prepare('UPDATE orders SET courier = ?, tracking_code = ?, tracking_url = ?, delivery_note = ?, updated_at = ? WHERE id = ?'),
+    cancelInfo: db.prepare('UPDATE orders SET cancelled_at = ?, cancelled_by = ?, updated_at = ? WHERE id = ?'),
+    uncancel: db.prepare(`UPDATE orders SET cancelled_at = NULL, cancelled_by = NULL, refund_state = CASE WHEN refund_state = 'pending' THEN NULL ELSE refund_state END, updated_at = ? WHERE id = ?`),
+    refundPending: db.prepare(`UPDATE orders SET refund_state = 'pending', updated_at = ? WHERE id = ? AND refund_state IS NULL`),
+    refundDone: db.prepare(`UPDATE orders SET refund_state = 'done', refund_confirmed_at = ?, status = CASE WHEN status = 'paid' THEN 'refunded' ELSE status END, updated_at = ? WHERE id = ?`),
+    setNotified: db.prepare('UPDATE orders SET notified_at = ?, notified_by = ?, updated_at = ? WHERE id = ?'),
+    staffOrders: db.prepare(`SELECT * FROM orders WHERE status NOT IN ('failed') ORDER BY created_at DESC LIMIT 150`),
     markPaidOffline: db.prepare(`UPDATE orders SET status = 'paid', paid_at = ?, updated_at = ? WHERE id = ? AND status = 'new' AND provider IS NULL`),
     insertOrderEvent: db.prepare('INSERT INTO order_events (order_id, created_at, kind, detail) VALUES (?, ?, ?, ?)'),
     eventsByOrder: db.prepare('SELECT created_at, kind, detail FROM order_events WHERE order_id = ? ORDER BY id'),
@@ -65,6 +94,9 @@ function makeService({ db, cfg, payments, telegram }) {
    * Ключи совпадают с переводами на сайте (st_...).
    */
   function displayStatus(o) {
+    if (o.refund_state === 'done') return 'cancelled_refunded';
+    if (o.refund_state === 'pending') return 'cancelled_refund_pending';
+    if (o.stage === 'cancelled' && o.status === 'pending_payment') return 'cancelled';
     if (['pending_payment', 'failed', 'review', 'refunded'].includes(o.status)) return o.status;
     if (o.stage === 'cancelled' || o.status === 'cancelled') return 'cancelled';
     if (o.stage === 'new' && o.status === 'paid') return 'paid';
@@ -79,13 +111,28 @@ function makeService({ db, cfg, payments, telegram }) {
       if (e.kind === 'created') out.push({ key: 'new', at: e.created_at });
       else if (e.kind === 'stage' && d && d.to) out.push({ key: d.to, at: e.created_at, note: d.note || undefined, by: d.by || undefined });
       else if (['paid', 'failed', 'refunded', 'review'].includes(e.kind)) out.push({ key: e.kind, at: e.created_at });
+      else if (e.kind === 'refund_pending') out.push({ key: 'cancelled_refund_pending', at: e.created_at });
+      else if (e.kind === 'refund_confirmed') out.push({ key: 'cancelled_refunded', at: e.created_at });
+      else if (e.kind === 'notified') out.push({ key: 'notified', at: e.created_at, by: (d && d.by) || undefined, internal: true });
     }
     return out;
   }
 
+  const canCustomerCancel = o => CUSTOMER_CANCEL_STAGES.includes(o.stage) && CUSTOMER_CANCEL_STATUSES.includes(o.status) && !o.refund_state;
+
+  // Заказ отменён: если деньги уже получены — помечаем «ожидает возврата средств» (возврат делает человек вручную)
+  function afterCancel(orderId, by) {
+    const o = q.orderById.get(orderId);
+    const now = nowIso();
+    q.cancelInfo.run(now, by, now, o.id);
+    if (o.status === 'paid' && !o.refund_state) {
+      if (q.refundPending.run(now, o.id).changes) { addEvent(o.id, 'refund_pending', { by }); tg('refundNeeded', o, by); }
+    } else if (by === 'customer') tg('cancelled', o, by);
+  }
+
   // ---------- Каталог ----------
   function listProducts() {
-    return q.products.all().map(p => ({ id: p.id, priceTetri: p.price_tetri, name: { ru: p.name_ru, ka: p.name_ka, en: p.name_en } }));
+    return q.products.all().map(p => ({ id: p.id, priceTetri: p.price_tetri, inStock: p.in_stock !== 0, name: { ru: p.name_ru, ka: p.name_ka, en: p.name_en } }));
   }
 
   // ---------- Заказ ----------
@@ -96,7 +143,7 @@ function makeService({ db, cfg, payments, telegram }) {
     const phone = clean(c.phone, 30);
     const address = clean(c.address, 300);
     if (!name || !address) throw new HttpError(400, 'missing_fields', 'Name and address are required');
-    if (digits(phone).length < 7 || digits(phone).length > 15) throw new HttpError(400, 'bad_phone', 'Invalid phone number');
+    if (!isValidPhone(phone)) throw new HttpError(400, 'bad_phone', 'Invalid phone number');
     if (!Array.isArray(b.items) || !b.items.length || b.items.length > MAX_LINES) throw new HttpError(400, 'bad_items', 'Cart is empty or too large');
     const merged = new Map();
     for (const it of b.items) {
@@ -114,12 +161,20 @@ function makeService({ db, cfg, payments, telegram }) {
   async function createOrder(body) {
     const v = validateOrderInput(body);
 
+    // Наличие по живым данным админки (то же, что видит витрина); если облако недоступно — по каталогу сервера
+    let liveProducts = null;
+    if (live && typeof live.getState === 'function') {
+      try { const st = await live.getState(); if (st && Array.isArray(st.products)) liveProducts = new Map(st.products.map(p => [Number(p && p.id), p])); } catch (e) { /* без облака */ }
+    }
+
     // Цены и названия — только из базы
     const items = [];
     let total = 0;
     for (const [id, qty] of v.items) {
       const p = q.product.get(id);
       if (!p) throw new HttpError(400, 'unknown_product', `Product ${id} is not available`);
+      const lp = liveProducts && liveProducts.get(id);
+      if (p.in_stock === 0 || (lp && lp.inStock === false)) throw new HttpError(409, 'out_of_stock', `Product ${id} is out of stock`);
       items.push({ id: p.id, qty, priceTetri: p.price_tetri, name: { ru: p.name_ru, ka: p.name_ka, en: p.name_en } });
       total += p.price_tetri * qty;
     }
@@ -162,7 +217,9 @@ function makeService({ db, cfg, payments, telegram }) {
     const tracking = (o.courier || o.tracking_code || o.tracking_url || o.delivery_note)
       ? { courier: o.courier || '', code: o.tracking_code || '', url: o.tracking_url || '', note: o.delivery_note || '' } : null;
     // status — состояние оплаты (как раньше); display — то, что показываем покупателю; stage — этап выполнения
-    return { orderId: o.id, status: o.status, display: displayStatus(o), stage: o.stage, paid: o.status === 'paid', method: o.method, totalTetri: o.total_tetri, tracking, history: historyOf(o.id).map(h => ({ key: h.key, at: h.at })) };
+    return { orderId: o.id, status: o.status, display: displayStatus(o), stage: o.stage, paid: o.status === 'paid', method: o.method, totalTetri: o.total_tetri, tracking,
+      canCancel: canCustomerCancel(o), cancelledAt: o.cancelled_at || null, refundConfirmedAt: o.refund_confirmed_at || null,
+      history: historyOf(o.id).filter(h => !h.internal).map(h => ({ key: h.key, at: h.at })) };
   }
 
   // Страница банка возвращает покупателя на сайт раньше, чем придёт webhook, — поэтому при запросе статуса
@@ -192,11 +249,23 @@ function makeService({ db, cfg, payments, telegram }) {
     return publicOrderStatus(id, phone);
   }
 
+  // Покупатель отменяет заказ сам — только до передачи в доставку
+  function customerCancel(id, phone) {
+    const pub = publicOrderStatus(id, phone);
+    const o = q.orderById.get(pub.orderId);
+    if (!canCustomerCancel(o)) throw new HttpError(409, 'not_cancellable', 'The order can no longer be cancelled online');
+    changeStage(o, 'cancelled', 'customer', 'customer', { allowUnpaid: true });
+    return publicOrderStatus(id, phone);
+  }
+
   // ---------- Этапы выполнения заказа ----------
-  function changeStage(o, stage, note, by) {
+  function changeStage(o, stage, note, by, opts = {}) {
     if (!STAGES.includes(stage)) throw new HttpError(400, 'bad_stage');
+    // Покупатель может отменить и неоплаченный онлайн-заказ (ушёл со страницы банка или передумал)
+    // (админ по-прежнему ждёт ответа банка: для него этот заказ «заморожен», как и раньше)
+    const cancelUnpaid = stage === 'cancelled' && o.status === 'pending_payment' && opts.allowUnpaid === true;
     // Пока оплата не подтверждена банком, заказ не продвигаем — иначе можно отправить товар без денег
-    if (o.status === 'pending_payment' || o.status === 'review') throw new HttpError(409, 'payment_not_final');
+    if (!cancelUnpaid && (o.status === 'pending_payment' || o.status === 'review')) throw new HttpError(409, 'payment_not_final');
     if ((o.status === 'failed' || o.status === 'refunded') && stage !== 'cancelled') throw new HttpError(409, 'payment_invalid');
     if (o.stage === stage) return false;
     const now = nowIso();
@@ -204,10 +273,9 @@ function makeService({ db, cfg, payments, telegram }) {
     // Оплата курьеру/на месте считается полученной, когда заказ вручён
     if (stage === 'delivered' && o.status === 'new' && !o.provider && q.markPaidOffline.run(now, now, o.id).changes) addEvent(o.id, 'paid', { provider: 'offline', auto: true });
     addEvent(o.id, 'stage', { from: o.stage, to: stage, note: clean(note, 200) || undefined, by: by || 'admin' });
-    // Оплаченный онлайн заказ отменили — владельцу нужно вернуть деньги в кабинете банка
-    if (stage === 'cancelled' && o.status === 'paid' && o.provider && typeof telegram.send === 'function') {
-      telegram.send(`↩️ <b>Отменён оплаченный заказ ${o.id}</b>\nСумма ${(o.total_tetri / 100).toFixed(2)} ₾ (${o.provider}). Верните деньги покупателю в кабинете банка.`);
-    }
+    // Отмена оплаченного заказа → «ожидает возврата средств» + уведомление в Telegram. Деньги возвращаются вручную.
+    if (stage === 'cancelled') afterCancel(o.id, by === 'customer' ? 'customer' : 'admin');
+    else if (o.stage === 'cancelled') q.uncancel.run(now, o.id); // заказ вернули в работу: ожидание возврата снимается
     return true;
   }
 
@@ -230,7 +298,16 @@ function makeService({ db, cfg, payments, telegram }) {
       }
       // переход выполняется ровно один раз — повторный webhook не даст второго уведомления
       const changed = q.transition.run('paid', now, now, null, order.id, 'pending_payment').changes;
-      if (changed) { addEvent(order.id, 'paid', { provider: order.provider }); telegram.paid(parseItems(q.orderById.get(order.id))); }
+      if (changed) {
+        addEvent(order.id, 'paid', { provider: order.provider });
+        const fresh = q.orderById.get(order.id);
+        telegram.paid(parseItems(fresh));
+        // Оплата пришла уже после отмены заказа покупателем — деньги нужно вернуть
+        if (fresh.stage === 'cancelled' && !fresh.refund_state && q.refundPending.run(now, fresh.id).changes) {
+          addEvent(fresh.id, 'refund_pending', { by: fresh.cancelled_by || 'customer' });
+          tg('refundNeeded', fresh, fresh.cancelled_by || 'customer');
+        }
+      }
       return 'paid';
     }
     if (info.status === 'failed') {
@@ -313,8 +390,27 @@ function makeService({ db, cfg, payments, telegram }) {
       items: JSON.parse(o.items_json), totalTetri: o.total_tetri, method: o.method, provider: o.provider || null,
       status: o.status, stage: o.stage, display: displayStatus(o), paid: o.status === 'paid', paidAt: o.paid_at || null,
       tracking: { courier: o.courier || '', code: o.tracking_code || '', url: o.tracking_url || '', note: o.delivery_note || '' },
-      shippedAt: o.shipped_at || null, deliveredAt: o.delivered_at || null, note: o.note || '', history: historyOf(o.id)
+      shippedAt: o.shipped_at || null, deliveredAt: o.delivered_at || null, note: o.note || '', history: historyOf(o.id),
+      cancelledAt: o.cancelled_at || null, cancelledBy: o.cancelled_by || null, refundState: o.refund_state || null, refundConfirmedAt: o.refund_confirmed_at || null,
+      // Возврат нужен: заказ отменён после оплаты (новые заказы — refund_state, старые отменённые оплаченные — по статусу)
+      refundNeeded: o.refund_state === 'pending' || (o.stage === 'cancelled' && o.status === 'paid' && !o.refund_state),
+      notifiedAt: o.notified_at || null, notifiedBy: o.notified_by || null
     };
+  }
+
+  // Короткая карточка для сотрудника (младший администратор): только то, что нужно, чтобы уведомить клиента
+  function staffShape(o) {
+    return { id: o.id, createdAt: o.created_at, name: o.customer_name, phone: o.phone, lang: o.lang, totalTetri: o.total_tetri, method: o.method,
+      display: displayStatus(o), items: JSON.parse(o.items_json).map(i => ({ name: i.name, qty: i.qty })), notifiedAt: o.notified_at || null, notifiedBy: o.notified_by || null };
+  }
+
+  function markNotified(id, by) {
+    const o = findOrder(id);
+    const now = nowIso();
+    const who = clean(by, 60) || 'admin';
+    q.setNotified.run(now, who, now, o.id);
+    addEvent(o.id, 'notified', { by: who });
+    return q.orderById.get(o.id);
   }
 
   const safeHttpUrl = u => {
@@ -370,6 +466,18 @@ function makeService({ db, cfg, payments, telegram }) {
       return adminShape(q.orderById.get(o.id));
     },
     // Оплата наличными/курьеру получена (для онлайн-оплаты статус ставит только банк)
+    // Администратор вернул деньги вручную (в кабинете банка/шлюза) и подтверждает это на сайте. Автовозврата по API нет.
+    confirmRefund(id) {
+      const o = findOrder(id);
+      const needed = o.stage === 'cancelled' && (o.refund_state === 'pending' || (o.status === 'paid' && !o.refund_state));
+      if (!needed) throw new HttpError(409, 'refund_not_needed', 'This order does not need a refund');
+      const now = nowIso();
+      q.refundDone.run(now, now, o.id);
+      addEvent(o.id, 'refund_confirmed', { by: 'admin' });
+      tg('refundConfirmed', q.orderById.get(o.id));
+      return adminShape(q.orderById.get(o.id));
+    },
+    notified(id, by) { return adminShape(markNotified(id, by || 'admin')); },
     markPaid(id) {
       const o = findOrder(id);
       if (o.provider || !OFFLINE_METHODS.includes(o.method)) throw new HttpError(409, 'not_offline', 'Online payments are confirmed by the bank only');
@@ -390,14 +498,20 @@ function makeService({ db, cfg, payments, telegram }) {
       if (!Array.isArray(list) || !list.length || list.length > 500) throw new HttpError(400, 'bad_products');
       const norm = list.map(p => {
         const n = p && p.name && typeof p.name === 'object' ? p.name : {};
-        return { id: Number(p && p.id), price: Number(p && p.price), name: { ru: clean(n.ru, 200), ka: clean(n.ka, 200), en: clean(n.en, 200) } };
+        return { id: Number(p && p.id), price: Number(p && p.price), inStock: !(p && p.inStock === false), name: { ru: clean(n.ru, 200), ka: clean(n.ka, 200), en: clean(n.en, 200) } };
       });
       if (norm.some(p => !Number.isInteger(p.id) || p.id <= 0 || !Number.isFinite(p.price) || p.price <= 0 || p.price > 100000)) throw new HttpError(400, 'bad_products', 'Each product needs a positive id and price');
       return { count: upsertProducts(db, norm), products: listProducts() };
     }
   };
 
-  return { listProducts, publicMethods, createOrder, publicOrderStatus, refreshOrderStatus, customerReceived, handleWebhook, reconcilePending, createReview, createChatMessage, approvedReviews: () => q.approvedReviews.all(), admin };
+  // Доступ сотрудника (STAFF_TOKEN): список заказов и отметка «клиент уведомлён», без смены этапов и денег
+  const staff = {
+    orders: () => q.staffOrders.all().map(staffShape),
+    notified: (id, by) => staffShape(markNotified(id, by || 'staff'))
+  };
+
+  return { listProducts, publicMethods, createOrder, publicOrderStatus, refreshOrderStatus, customerReceived, customerCancel, staff, handleWebhook, reconcilePending, createReview, createChatMessage, approvedReviews: () => q.approvedReviews.all(), admin };
 }
 
-module.exports = { makeService };
+module.exports = { makeService, isValidPhone };

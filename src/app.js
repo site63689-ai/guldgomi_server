@@ -5,7 +5,7 @@ const { registerPanelRoutes } = require('./panel-routes');
 
 const PUBLIC_PATHS = new Set(['/api/v1/admin/mode', '/api/v1/assistant', '/api/v1/assistant/health', '/api/assistant/health', '/api/v1/config', '/health']);
 
-function createApp({ cfg, service, assistant = null, getAssistant = null, panel = null, siteHtml = null }) {
+function createApp({ cfg, service, assistant = null, getAssistant = null, panel = null, siteHtml = null, liveStats = null }) {
   // В режиме «панель» ассистент может появиться или смениться без перезапуска, поэтому берём его в момент запроса
   const A = () => (getAssistant ? getAssistant() : assistant);
   const app = express();
@@ -51,12 +51,36 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
   app.get('/api/v1/products', limitLoose, (req, res) => res.json(service.listProducts()));
   app.get('/api/v1/reviews', limitLoose, (req, res) => res.json(service.approvedReviews()));
 
-  app.post('/api/v1/orders', limitStrict, json, wrap(async (req, res) => res.status(201).json(await service.createOrder(req.body))));
+  // Антиспам заказов: с одного IP не чаще раза в minIntervalSec и не больше maxPer10Min за 10 минут.
+  // Попытка засчитывается только при успешно созданном заказе (ошибки ввода не мешают исправить и отправить снова)
+  const og = cfg.orderGuard || { minIntervalSec: 30, maxPer10Min: 3 };
+  const orderHits = new Map();
+  const orderGuardTimer = setInterval(() => { const lim = Date.now() - 600000; for (const [k, v] of orderHits) { const f = v.filter(t => t > lim); if (f.length) orderHits.set(k, f); else orderHits.delete(k); } }, 60000);
+  if (orderGuardTimer.unref) orderGuardTimer.unref();
+  function orderGuard(req, res, next) {
+    const key = req.ip || 'unknown';
+    const now = Date.now();
+    const list = (orderHits.get(key) || []).filter(t => t > now - 600000);
+    const last = list[list.length - 1] || 0;
+    if (last && now - last < og.minIntervalSec * 1000) { res.set('Retry-After', String(Math.ceil((og.minIntervalSec * 1000 - (now - last)) / 1000))); return res.status(429).json({ error: 'order_too_fast' }); }
+    if (list.length >= og.maxPer10Min) { res.set('Retry-After', '600'); return res.status(429).json({ error: 'too_many_orders' }); }
+    req.orderGuardHit = () => { list.push(Date.now()); orderHits.set(key, list); };
+    next();
+  }
+  app.post('/api/v1/orders', limitStrict, orderGuard, json, wrap(async (req, res) => {
+    const out = await service.createOrder(req.body);
+    if (typeof req.orderGuardHit === 'function') req.orderGuardHit();
+    res.status(201).json(out);
+  }));
   app.post('/api/v1/orders/status', limitLoose, json, wrap(async (req, res) => {
     res.json(await service.refreshOrderStatus(req.body && req.body.orderId, req.body && req.body.phone));
   }));
   app.post('/api/v1/orders/received', limitStrict, json, wrap(async (req, res) => {
     res.json(service.customerReceived(req.body && req.body.orderId, req.body && req.body.phone));
+  }));
+  // Покупатель отменяет заказ (только до передачи в доставку). Возврат денег — вручную администратором
+  app.post('/api/v1/orders/cancel', limitStrict, json, wrap(async (req, res) => {
+    res.json(service.customerCancel(req.body && req.body.orderId, req.body && req.body.phone));
   }));
   app.post('/api/v1/reviews', limitStrict, json, wrap(async (req, res) => res.status(201).json(service.createReview(req.body))));
   // ИИ-ассистент: отдельный, более жёсткий лимит (каждый запрос стоит денег)
@@ -79,7 +103,7 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
   const assistantHealth = (req, res) => {
     const assistant = A();
     if (!assistant) return res.json({ enabled: false, hint: 'Не задан GROQ_API_KEY: ИИ-ассистент выключен', widget: traffic });
-    res.json({ enabled: true, ...(assistant.info || {}), ...(assistant.stats || {}), widget: traffic });
+    res.json({ enabled: true, ...(assistant.info || {}), ...(assistant.stats || {}), liveKnowledge: liveStats || { enabled: false }, widget: traffic });
   };
   app.get('/api/v1/assistant/health', limitLoose, assistantHealth);
   app.get('/api/assistant/health', limitLoose, assistantHealth);
@@ -107,6 +131,8 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
     } catch (e) { next(e); }
   }
   const requireAdmin = panel ? requireAdminPanel : requireAdminEnv;
+  // Проверка ADMIN_TOKEN для единой сессии защищённых вкладок админки (Оплата и API, Заказы, Роли, Telegram)
+  app.get('/api/v1/admin/session', adminAuth, requireAdmin, (req, res) => res.json({ ok: true, mode: panel ? 'panel' : 'env' }));
   app.get('/api/v1/admin/orders', adminAuth, requireAdmin, (req, res) => res.json(service.admin.orders()));
   app.get('/api/v1/admin/reviews', adminAuth, requireAdmin, (req, res) => res.json(service.admin.reviews()));
   app.get('/api/v1/admin/messages', adminAuth, requireAdmin, (req, res) => res.json(service.admin.messages()));
@@ -127,6 +153,28 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
   });
   app.post('/api/v1/admin/orders/:id/paid', adminAuth, requireAdmin, json, (req, res) => {
     res.json(service.admin.markPaid(req.params.id));
+  });
+  // Администратор вернул деньги вручную в кабинете банка/шлюза и подтверждает возврат (автовозврата по API нет)
+  app.post('/api/v1/admin/orders/:id/refund-confirm', adminAuth, requireAdmin, json, (req, res) => {
+    res.json(service.admin.confirmRefund(req.params.id));
+  });
+  // Отметка «клиент уведомлён о принятии заказа»
+  app.post('/api/v1/admin/orders/:id/notified', adminAuth, requireAdmin, json, (req, res) => {
+    res.json(service.admin.notified(req.params.id, req.body && req.body.by));
+  });
+
+  // ---------- Сотрудники (младшие администраторы): STAFF_TOKEN, только заказы для уведомления клиентов ----------
+  const staffTokens = () => [cfg.staffToken].filter(Boolean);
+  function requireStaff(req, res, next) {
+    const list = staffTokens();
+    if (!list.length) return res.status(404).json({ error: 'not_found' });
+    const m = /^Bearer (.+)$/.exec(req.headers.authorization || '');
+    if (!m || !list.some(t => safeEqual(m[1], t))) return res.status(401).json({ error: 'unauthorized' });
+    next();
+  }
+  app.get('/api/v1/staff/orders', adminAuth, requireStaff, (req, res) => res.json(service.staff.orders()));
+  app.post('/api/v1/staff/orders/:id/notified', adminAuth, requireStaff, json, (req, res) => {
+    res.json(service.staff.notified(req.params.id, req.body && req.body.by));
   });
   // Платёжные шлюзы: какие ключи введены, адреса webhook, проверка ключей
   app.get('/api/v1/admin/payments', adminAuth, requireAdmin, (req, res) => res.json(service.admin.paymentsStatus()));

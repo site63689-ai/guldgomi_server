@@ -248,6 +248,27 @@
             .aw-fab { padding: 0.9rem; }
             .aw-panel { position: fixed; left: 8px; right: 8px; bottom: 72px; width: auto; max-width: none; height: 70vh; height: min(70dvh, 540px); }
         }
+
+        /* ---------- V2: наличие, отмена/возврат, уведомления, защита вкладок (только новые классы) ---------- */
+        .stock-badge { position: absolute; top: 12px; left: 12px; z-index: 3; background: #dc2626; color: #fff; font-weight: 800; font-size: 0.85rem; padding: 0.35rem 0.75rem; border-radius: 999px; box-shadow: 0 4px 12px rgba(220,38,38,0.35); }
+        .product-card.out-of-stock .product-img { filter: grayscale(0.65); opacity: 0.8; }
+        .btn:disabled, .btn[disabled] { opacity: 0.5; cursor: not-allowed; transform: none; box-shadow: none; background: #a8a29e; }
+        .stock-tag { display: inline-block; font-size: 0.75rem; font-weight: 800; background: #fee2e2; color: #b91c1c; padding: 0.1rem 0.5rem; border-radius: 999px; margin-left: 0.35rem; vertical-align: middle; }
+        .field-hint { font-size: 0.82rem; line-height: 1.45; margin-top: 0.4rem; border-radius: 0.5rem; padding: 0.4rem 0.6rem; }
+        .field-hint.warn { color: #92400e; background: #fffbeb; border: 1px solid #fde68a; }
+        .field-hint.err { color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; }
+        .ord-card.refund-needed { border: 2px solid #dc2626; background: #fef2f2; }
+        .refund-flag { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; background: #dc2626; color: #fff; font-weight: 800; border-radius: 0.75rem; padding: 0.55rem 0.8rem; margin: 0.6rem 0; }
+        .refund-flag .btn { background: #fff; color: #b91c1c; }
+        .refund-done { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-weight: 700; border-radius: 0.75rem; padding: 0.5rem 0.8rem; margin: 0.6rem 0; font-size: 0.9rem; }
+        .notify-box { border-top: 1px dashed var(--border); margin-top: 0.75rem; padding-top: 0.75rem; }
+        .notify-box textarea { width: 100%; min-height: 96px; padding: 0.55rem 0.7rem; border: 1px solid var(--border); border-radius: 0.6rem; font-size: 0.9rem; box-sizing: border-box; font-family: inherit; margin: 0.4rem 0; }
+        .notify-ok { display: inline-flex; align-items: center; gap: 0.35rem; background: #d1fae5; color: #065f46; font-weight: 800; font-size: 0.85rem; padding: 0.25rem 0.7rem; border-radius: 999px; }
+        .refund-alert { background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; font-weight: 800; border-radius: 0.75rem; padding: 0.6rem 0.85rem; margin: 0.5rem 0 1rem; }
+        .admin-section.gate-locked > :not(.token-gate) { display: none !important; }
+        .token-gate:empty { display: none; }
+        .token-gate .gate-title { font-weight: 800; font-size: 1.05rem; margin-bottom: 0.35rem; }
+        .cust-cancel-btn { background: #dc2626; padding: 0.5rem 1rem; font-size: 0.85rem; }
     </style>
 </head>
 <body>
@@ -389,6 +410,7 @@
                     <button type="button" class="admin-tab-btn" onclick="switchAdminTab('notifTab', this)" style="background:#fef3c7; color:#92400e;" id="tabNotif">🔔 Telegram и Уведомления</button>
                     <button type="button" class="admin-tab-btn" onclick="switchAdminTab('apiTab', this)" id="tabApi">💳 Оплата и API (Production)</button>
                     <button type="button" class="admin-tab-btn" onclick="switchAdminTab('ordersAdminTab', this)" id="tabOrdersAdmin">📦 Заказы и доставка</button>
+                    <button type="button" class="admin-tab-btn" onclick="switchAdminTab('staffOrdersTab', this)" id="tabStaffOrders">🔔 Уведомления о заказах</button>
                     <button type="button" class="admin-tab-btn" onclick="switchAdminTab('adminReviewsTab', this)" id="tabReviews">Отзывы</button>
                     <button type="button" class="admin-tab-btn" onclick="switchAdminTab('adminChatTab', this)" id="tabChat">💬 Обращения (ИИ)</button>
                     <button type="button" class="admin-tab-btn" onclick="switchAdminTab('exportTab', this)" style="background:#dbeafe; color:#1e40af;" id="tabExport">📤 Сохранить для всех</button>
@@ -570,6 +592,12 @@
                     <button type="button" class="btn" onclick="saveApiSettings()" style="width:100%; margin-top:1.5rem; padding: 0.9rem;" id="btnSaveApi">Сохранить параметры API</button>
                 </div>
 
+                <div id="staffOrdersTab" class="admin-section">
+                    <h3 style="margin-bottom: 0.6rem; font-size: 1.25rem;" id="staffOrdersHeading">🔔 Уведомления клиентов о принятии заказа</h3>
+                    <p style="font-size: 0.95rem; color: var(--text-light); margin-bottom: 1.25rem;" id="staffOrdersDesc">Здесь видны новые заказы. Сообщите клиенту, что заказ принят (скопируйте готовый текст), и отметьте «Клиент уведомлён». Этапы заказа, оплату и возвраты меняет главный администратор.</p>
+                    <div id="staffOrdersBody"></div>
+                </div>
+
                 <div id="adminReviewsTab" class="admin-section">
                     <h3 style="margin-bottom: 1.5rem; font-size: 1.25rem;" id="adminRevHeading">Модерация отзывов</h3>
                     <div id="adminReviewsList"></div>
@@ -648,8 +676,8 @@
                 </div>
 
                 <div class="form-group"><label id="labelCustName">Ваше имя</label><input type="text" id="orderName" placeholder="Имя"></div>
-                <div class="form-group"><label id="labelCustPhone">Телефон</label><input type="text" id="orderPhone" placeholder="+995 ..."></div>
-                <div class="form-group"><label id="labelCustAddress">Адрес доставки</label><textarea id="orderAddress" rows="2" placeholder="Город, улица, дом, квартира..."></textarea></div>
+                <div class="form-group"><label id="labelCustPhone">Телефон</label><input type="text" id="orderPhone" placeholder="+995 ..." inputmode="tel" autocomplete="tel" maxlength="22"><div id="orderPhoneHint" class="field-hint err" style="display:none;"></div></div>
+                <div class="form-group"><label id="labelCustAddress">Адрес доставки</label><textarea id="orderAddress" rows="2" placeholder="Город, улица, дом, квартира..."></textarea><div id="orderAddressHint" class="field-hint warn" style="display:none;"></div></div>
                 
                 <div style="display:flex; justify-content:flex-end; gap:0.75rem; margin-top:1.25rem;">
                     <button type="button" class="btn btn-outline" onclick="closeCartModal()" id="btnCloseCart" style="padding: 0.75rem 1.25rem;">Закрыть</button>
@@ -666,6 +694,10 @@
             <input type="hidden" id="editProductId">
             <div class="form-group lang-fields"><label id="labelProdNameModal">Название</label><input type="text" id="prodNameRu" placeholder="RU"><input type="text" id="prodNameKa" placeholder="KA"><input type="text" id="prodNameEn" placeholder="EN"></div>
             <div class="form-group"><label id="labelProdPriceModal">Цена (₾)</label><input type="number" id="prodPrice" min="0" step="0.01"></div>
+            <label class="checkbox-group" for="prodInStock">
+                <input type="checkbox" id="prodInStock" checked>
+                <span id="labelProdInStock">✅ В наличии (снимите галочку, если товара нет в наличии)</span>
+            </label>
             <div class="form-group lang-fields"><label id="labelProdDescModal">Описание</label><textarea id="prodDescRu" rows="2" placeholder="RU"></textarea><textarea id="prodDescKa" rows="2" placeholder="KA"></textarea><textarea id="prodDescEn" rows="2" placeholder="EN"></textarea></div>
             <div class="form-group">
                 <label id="labelProdPhotosModal">Фотографии товара (слайдер)</label>
@@ -939,7 +971,7 @@
             delete s.settings.apiSecret;
             delete s.settings.pins;
             if (!Array.isArray(s.products)) s.products = [];
-            s.products.forEach(p => { p.name = toLangObj(p.name); p.desc = toLangObj(p.desc); if (!Array.isArray(p.images)) p.images = []; });
+            s.products.forEach(p => { p.name = toLangObj(p.name); p.desc = toLangObj(p.desc); if (!Array.isArray(p.images)) p.images = []; p.inStock = p.inStock !== false; });
             if (!Array.isArray(s.reviews)) s.reviews = [];
             if (!Array.isArray(s.messages)) s.messages = [];
             if (!Array.isArray(s.chatSessions)) s.chatSessions = [];
@@ -1571,6 +1603,93 @@
             labelToggleShowPayCard: 'ბარათით ონლაინ გადახდის ჩართვა (მთავარი გადამრთველი)'
         });
 
+        /* ---------- V2: наличие, проверка телефона/адреса, отмена и возврат, уведомления, ADMIN_TOKEN ---------- */
+        Object.assign(MSG.ru, {
+            outOfStock: 'Нет в наличии', cartHasOos: 'В корзине есть товар, которого сейчас нет в наличии. Удалите его, чтобы оформить заказ.',
+            badPhone: 'Введите корректный номер телефона',
+            phoneHint: 'Проверьте номер: только цифры (можно «+» в начале, пробелы, скобки и дефисы), не меньше 9 цифр.',
+            addrWarn: 'Проверьте адрес: возможна ошибка или неточность. Укажите город, улицу и номер дома (и квартиру, если есть).',
+            addrConfirm: 'Проверьте адрес: возможна ошибка или неточность.\n\n«{a}»\n\nНажмите «OK», чтобы оформить заказ с этим адресом, или «Отмена», чтобы исправить его.',
+            orderTooFast: 'Вы только что оформили заказ. Повторный заказ можно оформить через {s} сек. Если нужно что-то изменить — напишите во вкладку «Поддержка».',
+            tooManyOrders: 'Слишком много заказов подряд с этого устройства. Попробуйте позже или свяжитесь с поддержкой.',
+            st_cancelled_refund_pending: 'Отменён — ожидает возврата средств', st_cancelled_refunded: 'Отменён (средства возвращены)', st_notified: 'Клиент уведомлён о принятии заказа',
+            custCancelBtn: '❌ Отменить заказ и запросить возврат',
+            custCancelConfirm: 'Отменить заказ {id}?\n\nЕсли заказ уже оплачен, администратор оформит возврат средств.',
+            custCancelOkRefund: 'Заказ отменён. Администратор оформит возврат средств в ближайшее время.',
+            custCancelOk: 'Заказ отменён.',
+            custCancelLate: 'Заказ уже передан в доставку — отменить его на сайте нельзя. Напишите во вкладку «Поддержка», оператор поможет.',
+            refundDoneAt: 'Средства возвращены',
+            ordRefundNeeded: '⚠️ Требуется возврат средств', ordRefundBtn: '✅ Подтвердить возврат средств', ordRefundMarkBtn: '↩️ Отметить возврат средств',
+            ordRefundManual: 'Автоматического возврата нет: сначала верните деньги покупателю через кабинет банка/платёжного шлюза (или наличными), затем нажмите кнопку подтверждения.',
+            ordRefundConfirm: 'Вы уже вернули {sum} покупателю через кабинет банка / платёжного шлюза?\n\nПосле подтверждения статус заказа станет «Отменён (средства возвращены)» у вас и у покупателя.',
+            ordRefundDone: 'Возврат подтверждён ✅', ordRefundCount: '⚠️ Требуется возврат средств: {n} — откройте фильтр «Требуется возврат»', fRefund: 'Требуется возврат',
+            cancelledBy_customer: 'отменил покупатель', cancelledBy_admin: 'отменил администратор',
+            ntTitle: '📣 Уведомление клиента о принятии заказа', ntBtn: '✅ Клиент уведомлён о принятии заказа', ntCopy: '📋 Скопировать текст уведомления',
+            ntCopied: 'Текст скопирован ✅', ntCopyFail: 'Не удалось скопировать автоматически — выделите текст и скопируйте вручную.', ntSent: '✅ Уведомление отправлено',
+            ntHint: 'Отправьте текст клиенту удобным способом (WhatsApp, Viber, SMS со своего телефона или звонок). Текст можно отредактировать или вставить сюда ответ ИИ-помощника.',
+            ntTpl: 'Здравствуйте, {name}! Ваш заказ №{id} на сумму {sum} принят в работу. Мы сообщим, когда он будет передан в доставку. Спасибо за покупку! — {shop}',
+            gateTitle: 'Защищённый раздел', gateNoRights: 'Этот раздел доступен только главным администраторам.',
+            gateHint: 'Вкладки «Оплата и API», «Заказы и доставка», «Роли администраторов» и «Telegram и Инструкция» открываются после проверки ADMIN_TOKEN сервером. Достаточно ввести его один раз в любой из этих вкладок — откроются все четыре. Токен хранится только в памяти этой вкладки браузера и сбрасывается при нажатии «Выйти», обновлении или закрытии страницы.',
+            gateNeedToken: 'Сначала введите ADMIN_TOKEN в одной из защищённых вкладок.',
+            staffTokenLabel: 'Пароль сотрудника (STAFF_TOKEN)', staffBad: 'Неверный пароль сотрудника.',
+            staffTokenHint: 'Пароль сотрудника задаёт владелец на сервере (Railway → Variables → STAFF_TOKEN). Он открывает только этот список заказов и отметку «Клиент уведомлён». Хранится только в памяти этой вкладки и сбрасывается при выходе или обновлении страницы.',
+            staffNoToken: 'На сервере не задан STAFF_TOKEN (не короче 16 символов). Попросите главного администратора добавить его в Railway → Variables.',
+            staffOnlyNew: 'Только неуведомлённые'
+        });
+        Object.assign(MSG.en, {
+            outOfStock: 'Out of stock', cartHasOos: 'Your cart contains an item that is out of stock. Remove it to place the order.',
+            phoneHint: 'Check the number: digits only (a leading “+”, spaces, brackets and dashes are allowed), at least 9 digits.',
+            addrWarn: 'Check the address: it may contain a mistake or be incomplete. Include the city, street and house number (and apartment, if any).',
+            addrConfirm: 'Check the address: it may contain a mistake or be incomplete.\n\n“{a}”\n\nPress “OK” to place the order with this address or “Cancel” to correct it.',
+            orderTooFast: 'You have just placed an order. You can place another one in {s} s. If you need to change something, write to the “Support” tab.',
+            tooManyOrders: 'Too many orders in a row from this device. Please try later or contact support.',
+            st_cancelled_refund_pending: 'Cancelled — awaiting refund', st_cancelled_refunded: 'Cancelled (refunded)', st_notified: 'Customer notified that the order was accepted',
+            custCancelBtn: '❌ Cancel order and request a refund',
+            custCancelConfirm: 'Cancel order {id}?\n\nIf the order has been paid, the administrator will arrange a refund.',
+            custCancelOkRefund: 'The order has been cancelled. The administrator will arrange a refund shortly.',
+            custCancelOk: 'The order has been cancelled.',
+            custCancelLate: 'The order has already been handed over for delivery and cannot be cancelled on the site. Please write to the “Support” tab — an operator will help.',
+            refundDoneAt: 'Refunded',
+            ordRefundNeeded: '⚠️ Refund required', ordRefundBtn: '✅ Confirm refund', ordRefundMarkBtn: '↩️ Mark as refunded',
+            ordRefundManual: 'There is no automatic refund: first return the money via the bank / payment gateway dashboard (or in cash), then press the confirmation button.',
+            ordRefundConfirm: 'Have you already returned {sum} to the customer via the bank / payment gateway dashboard?\n\nAfter confirmation the order status becomes “Cancelled (refunded)” for you and the customer.',
+            ordRefundDone: 'Refund confirmed ✅', ordRefundCount: '⚠️ Refunds required: {n} — open the “Refund required” filter', fRefund: 'Refund required',
+            cancelledBy_customer: 'cancelled by the customer', cancelledBy_admin: 'cancelled by the administrator',
+            ntTitle: '📣 Notify the customer that the order was accepted', ntBtn: '✅ Customer notified', ntCopy: '📋 Copy notification text',
+            ntCopied: 'Text copied ✅', ntCopyFail: 'Could not copy automatically — select the text and copy it manually.', ntSent: '✅ Notification sent',
+            ntHint: 'Send the text to the customer in any convenient way (WhatsApp, Viber, SMS from your phone or a call). You can edit it or paste the AI assistant’s reply here.',
+            ntTpl: 'Hello, {name}! Your order #{id} for {sum} has been accepted. We will let you know when it is handed over for delivery. Thank you for your purchase! — {shop}',
+            gateTitle: 'Protected section', gateNoRights: 'This section is available to main administrators only.',
+            gateHint: 'The “Payment & API”, “Orders & delivery”, “Admin roles” and “Telegram & Instructions” tabs open after the server checks ADMIN_TOKEN. Enter it once in any of these tabs and all four open. The token is kept only in the memory of this browser tab and is cleared on “Log out”, page refresh or closing the tab.',
+            gateNeedToken: 'Enter ADMIN_TOKEN in one of the protected tabs first.',
+            staffTokenLabel: 'Staff password (STAFF_TOKEN)', staffBad: 'Wrong staff password.',
+            staffTokenHint: 'The owner sets the staff password on the server (Railway → Variables → STAFF_TOKEN). It opens only this order list and the “Customer notified” mark. It is kept only in the memory of this tab.',
+            staffNoToken: 'STAFF_TOKEN is not set on the server (at least 16 characters). Ask the main administrator to add it in Railway → Variables.',
+            staffOnlyNew: 'Not yet notified only'
+        });
+        Object.assign(MSG.ka, {
+            outOfStock: 'არ არის მარაგში', cartHasOos: 'კალათაში არის პროდუქტი, რომელიც ახლა მარაგში არ არის. შეკვეთისთვის წაშალეთ იგი.',
+            phoneHint: 'შეამოწმეთ ნომერი: მხოლოდ ციფრები (დასაწყისში შეიძლება „+“, ჰარები, ფრჩხილები და ტირეები), მინიმუმ 9 ციფრი.',
+            addrWarn: 'შეამოწმეთ მისამართი: შესაძლოა შეცდომა ან უზუსტობა. მიუთითეთ ქალაქი, ქუჩა და სახლის ნომერი.',
+            addrConfirm: 'შეამოწმეთ მისამართი: შესაძლოა შეცდომა ან უზუსტობა.\n\n„{a}“\n\nდააჭირეთ „OK“-ს ამ მისამართით შეკვეთისთვის ან „Cancel“-ს გასასწორებლად.',
+            orderTooFast: 'თქვენ ახლახან გააფორმეთ შეკვეთა. ახალი შეკვეთა შესაძლებელია {s} წამში. ცვლილებისთვის მიწერეთ „მხარდაჭერას“.',
+            tooManyOrders: 'ამ მოწყობილობიდან ზედიზედ ძალიან ბევრი შეკვეთაა. სცადეთ მოგვიანებით ან დაუკავშირდით მხარდაჭერას.',
+            st_cancelled_refund_pending: 'გაუქმებულია — ელოდება თანხის დაბრუნებას', st_cancelled_refunded: 'გაუქმებულია (თანხა დაბრუნებულია)', st_notified: 'კლიენტს ეცნობა შეკვეთის მიღების შესახებ',
+            custCancelBtn: '❌ შეკვეთის გაუქმება და თანხის დაბრუნება',
+            custCancelConfirm: 'გაუქმდეს შეკვეთა {id}?\n\nთუ შეკვეთა გადახდილია, ადმინისტრატორი დაგიბრუნებთ თანხას.',
+            custCancelOkRefund: 'შეკვეთა გაუქმებულია. ადმინისტრატორი მალე დაგიბრუნებთ თანხას.',
+            custCancelOk: 'შეკვეთა გაუქმებულია.',
+            custCancelLate: 'შეკვეთა უკვე გადაცემულია მიწოდებაზე და საიტზე მისი გაუქმება შეუძლებელია. მიწერეთ „მხარდაჭერას“ — ოპერატორი დაგეხმარებათ.',
+            refundDoneAt: 'თანხა დაბრუნებულია',
+            ntTpl: 'გამარჯობა, {name}! თქვენი შეკვეთა №{id} თანხით {sum} მიღებულია. შეგატყობინებთ, როცა მიწოდებას გადაეცემა. გმადლობთ შენაძენისთვის! — {shop}'
+        });
+        Object.assign(TRANSLATIONS.ru, { labelProdInStock: '✅ В наличии (снимите галочку, если товара нет в наличии)', tabStaffOrders: '🔔 Уведомления о заказах', staffOrdersHeading: '🔔 Уведомления клиентов о принятии заказа',
+            staffOrdersDesc: 'Здесь видны новые заказы. Сообщите клиенту, что заказ принят (скопируйте готовый текст), и отметьте «Клиент уведомлён». Этапы заказа, оплату и возвраты меняет главный администратор.' });
+        Object.assign(TRANSLATIONS.en, { labelProdInStock: '✅ In stock (untick if the product is out of stock)', tabStaffOrders: '🔔 Order notifications', staffOrdersHeading: '🔔 Notify customers that their order was accepted',
+            staffOrdersDesc: 'New orders are shown here. Tell the customer the order was accepted (copy the ready text) and mark “Customer notified”. Order stages, payments and refunds are managed by the main administrator.' });
+        Object.assign(TRANSLATIONS.ka, { labelProdInStock: '✅ მარაგშია (მოხსენით მონიშვნა, თუ პროდუქტი მარაგში არ არის)', tabStaffOrders: '🔔 შეკვეთის შეტყობინებები', staffOrdersHeading: '🔔 კლიენტისთვის შეკვეთის მიღების შეტყობინება',
+            staffOrdersDesc: 'აქ ჩანს ახალი შეკვეთები. აცნობეთ კლიენტს, რომ შეკვეთა მიღებულია (დააკოპირეთ მზა ტექსტი), და მონიშნეთ „კლიენტს ეცნობა“. ეტაპებს, გადახდას და დაბრუნებას მართავს მთავარი ადმინისტრატორი.' });
+
         const PLACEHOLDERS = {
             customerChatInput: 'phChat',
             custChatNameInput: 'phCustChatName',
@@ -1609,7 +1728,7 @@
             try { localStorage.setItem(LANG_KEY, lang); } catch (e) {}
             applyTranslations();
             renderPublic();
-            if (loggedInAdminRole) { renderAdmin(); fillAdminForms(); renderOrdersAdmin(); renderGatewayPanel(); }
+            if (loggedInAdminRole) { renderAdmin(); fillAdminForms(); renderOrdersAdmin(); renderGatewayPanel(); applyGates(); renderStaffOrders(); }
             updateLockoutUI();
         }
 
@@ -1648,8 +1767,17 @@
             persist();
         }
 
+        // Токен Telegram подставляется в поля только после ввода ADMIN_TOKEN
+        function fillTelegramFields() {
+            const s = state.settings || {};
+            const open = gateOpen();
+            byId('settingTgToken').value = open ? (s.tgToken || '') : '';
+            byId('settingTgChatId').value = open ? (s.tgChatId || '') : '';
+            byId('toggleTgAlerts').checked = open && s.tgAlerts === true;
+        }
+
         function liveUpdateTg() {
-            if (!loggedInAdminRole) return;
+            if (!loggedInAdminRole || !gateOpen()) return;
             if (!state.settings) state.settings = {};
             state.settings.tgToken = byId('settingTgToken').value.trim();
             state.settings.tgChatId = byId('settingTgChatId').value.trim();
@@ -1696,7 +1824,11 @@
         // Режим сервера: panel (ключи в панели, мастер-пароль при каждом действии) или env (прежний режим). null — ещё не выяснили
         let panelInfo = null, panelModePromise = null, secretsView = null, pnResult = '', srvOrdersLoaded = false, ordersHideTimer = null, secretsHideTimer = null;
         const isPanel = () => !!(panelInfo && panelInfo.mode === 'panel');
-        try { srvToken = sessionStorage.getItem(SRV_TOKEN_KEY) || ''; } catch (e) {}
+        // ADMIN_TOKEN хранится только в памяти этой вкладки (не в localStorage/sessionStorage): «Выйти», обновление или закрытие страницы — и его нужно ввести снова
+        try { sessionStorage.removeItem(SRV_TOKEN_KEY); } catch (e) {}
+        let srvVerified = false;
+        // Сотрудник (младший администратор): STAFF_TOKEN тоже только в памяти
+        let staffToken = '', staffOrders = [], staffLoading = false, staffError = '', staffOnlyNew = true;
 
         // Адрес сервера подставляет сам сервер в константу ASSISTANT_API_URL (ниже, в блоке ассистента)
         function serverBase() {
@@ -1951,7 +2083,9 @@
         function cartTotal() { return cartLines().reduce((s, l) => s + l.p.price * l.qty, 0); }
 
         function addToCart(productId) {
-            if (!state.products.find(x => x.id === productId)) return;
+            const prod = state.products.find(x => x.id === productId);
+            if (!prod) return;
+            if (prod.inStock === false) { toast(msg('outOfStock')); return; }
             const ex = cart.find(x => x.id === productId);
             if (ex) ex.qty += 1; else cart.push({ id: productId, qty: 1 });
             persistCart(); updateCartUI(); toast(msg('toastAdded'));
@@ -1959,6 +2093,7 @@
         function changeQty(productId, d) {
             const ex = cart.find(x => x.id === productId);
             if (!ex) return;
+            if (d > 0) { const pr = state.products.find(x => x.id === productId); if (pr && pr.inStock === false) { toast(msg('outOfStock')); return; } }
             ex.qty += d;
             if (ex.qty <= 0) cart = cart.filter(x => x.id !== productId);
             persistCart(); updateCartUI();
@@ -1981,7 +2116,7 @@
                     <div style="display:flex; align-items:center; gap:0.75rem;">
                         <img src="${esc(safeImg(l.p.images[0]))}" alt="" style="width:48px; height:48px; object-fit:cover; border-radius:0.5rem;">
                         <div>
-                            <div style="font-weight:700; font-size:1rem;">${esc(getLocalized(l.p.name))}</div>
+                            <div style="font-weight:700; font-size:1rem;">${esc(getLocalized(l.p.name))}${l.p.inStock === false ? '<span class="stock-tag">' + esc(msg('outOfStock')) + '</span>' : ''}</div>
                             <div style="font-size:0.85rem; color:var(--text-light);">${l.p.price} ₾ × ${l.qty}</div>
                         </div>
                     </div>
@@ -2006,6 +2141,55 @@
         }
         function closeCartModal() { byId('cartModal').style.display = 'none'; }
 
+        /* ---------- проверка телефона, мягкая проверка адреса, защита от повторных заказов ---------- */
+        const LAST_ORDER_KEY = 'guldgomi_last_order_at';
+        const ORDER_COOLDOWN_MS = 60 * 1000;
+        function phoneValid(raw) {
+            const v = String(raw || '').trim();
+            if (!/^\+?[\d\s().-]+$/.test(v)) return false;          // буквы и посторонние символы — нельзя
+            const n = v.replace(/\D/g, '').length;
+            return n >= 9 && n <= 15;
+        }
+        // Возвращает true, если адрес выглядит неполным или с опечаткой (только подсказка, заказ не блокируется)
+        function addressLooksOff(raw) {
+            const a = String(raw || '').trim().replace(/\s+/g, ' ');
+            if (!a) return false;
+            if (a.length < 10) return true;
+            if (!/\d/.test(a)) return true;                                           // нет номера дома
+            const parts = a.split(/[\s,.;:\/]+/).filter(Boolean);
+            if (parts.filter(w => /\p{L}{2,}/u.test(w)).length < 2) return true;       // нет города и улицы
+            if (/(\p{L})\1{3,}/u.test(a)) return true;                                // «ааааа»
+            if (parts.some(w => /[a-z]/i.test(w) && /[а-яё]/i.test(w))) return true;   // латиница и кириллица в одном слове
+            return false;
+        }
+        function updatePhoneHint(force) {
+            const el = byId('orderPhoneHint'), inp = byId('orderPhone');
+            if (!el || !inp) return true;
+            const v = inp.value.trim();
+            const bad = !!v && !phoneValid(v) && (force || /[^\d\s().+-]/.test(v) || v.replace(/\D/g, '').length > 15 || document.activeElement !== inp);
+            el.textContent = bad ? msg('phoneHint') : '';
+            el.style.display = bad ? 'block' : 'none';
+            return !bad;
+        }
+        function updateAddressHint() {
+            const el = byId('orderAddressHint'), inp = byId('orderAddress');
+            if (!el || !inp) return true;
+            const off = addressLooksOff(inp.value);
+            el.textContent = off ? msg('addrWarn') : '';
+            el.style.display = off ? 'block' : 'none';
+            return !off;
+        }
+        function orderCooldownLeft() {
+            let last = 0;
+            try { last = Number(localStorage.getItem(LAST_ORDER_KEY)) || 0; } catch (e) {}
+            const left = ORDER_COOLDOWN_MS - (Date.now() - last);
+            return left > 0 && left <= ORDER_COOLDOWN_MS ? Math.ceil(left / 1000) : 0;
+        }
+        function markOrderPlaced() {
+            try { localStorage.setItem(LAST_ORDER_KEY, String(Date.now())); } catch (e) {}
+            ['orderPhoneHint', 'orderAddressHint'].forEach(id => { const el = byId(id); if (el) el.style.display = 'none'; });
+        }
+
         /* ---------- заказы ---------- */
         function newOrderId() {
             let id;
@@ -2020,7 +2204,7 @@
             // Когда заказ принял сервер, Telegram-уведомление отправляет он сам (токен бота хранится только на сервере)
             if (!order.server) sendTelegramMessage('🛒 <b>Новый заказ ' + tgEsc(order.id) + '</b>\n👤 ' + tgEsc(order.name) + '\n📞 ' + tgEsc(order.phone) + '\n📍 ' + tgEsc(order.address) +
                 '\n📦 ' + tgEsc(summary) + '\n💰 ' + order.total + ' ₾\n💳 ' + tgEsc(order.method) + ' | ' + tgEsc(order.status));
-            cart = []; persistCart();
+            cart = []; persistCart(); markOrderPlaced();
             persist(); updateCartUI(); closeCartModal(); renderCustomerOrders();
             if (!order.server) syncOrderToCloud(order);
             syncStateToCloud();
@@ -2048,6 +2232,10 @@
                     const code = r.data && r.data.error;
                     if (code === 'method_unavailable') { await loadServerConfig(true); setupPaymentMethods(); alert(msg('payUnavailable')); }
                     else if (code === 'unknown_product') alert(msg('priceSync'));
+                    else if (code === 'out_of_stock') { alert(msg('cartHasOos')); hydrateFromCloud(); }
+                    else if (code === 'bad_phone') { updatePhoneHint(true); alert(msg('badPhone') + '\n' + msg('phoneHint')); }
+                    else if (code === 'order_too_fast') alert(msg('orderTooFast', { s: 30 }));
+                    else if (code === 'too_many_orders') alert(msg('tooManyOrders'));
                     else if (r.status === 429) alert(msg('tryLater'));
                     else alert(online ? msg('payFailed') : msg('orderFailed'));
                     return;
@@ -2064,7 +2252,7 @@
                 if (online) {
                     if (!/^https:\/\//i.test(String(d.redirectUrl || ''))) { alert(msg('payFailed')); return; }
                     state.customerOrders.unshift(order);
-                    cart = []; persistCart(); persist(); updateCartUI(); renderCustomerOrders();
+                    cart = []; persistCart(); markOrderPlaced(); persist(); updateCartUI(); renderCustomerOrders();
                     window.location.href = d.redirectUrl;
                     return;
                 }
@@ -2082,8 +2270,13 @@
             const lines = cartLines();
             if (!lines.length) { alert(msg('cartEmpty')); return; }
             if (!name || !phone || !address) { alert(msg('fillAll')); return; }
-            if (phone.replace(/\D/g, '').length < 7) { alert(msg('badPhone')); return; }
+            if (!phoneValid(phone)) { updatePhoneHint(true); alert(msg('badPhone') + '\n' + msg('phoneHint')); return; }
+            if (lines.some(l => l.p.inStock === false)) { alert(msg('cartHasOos')); return; }
             if (!selectedPaymentType) { alert(msg('noMethods')); return; }
+            const waitS = orderCooldownLeft();
+            if (waitS > 0) { alert(msg('orderTooFast', { s: waitS })); return; }
+            // Мягкая проверка адреса: только предупреждение, покупатель может подтвердить свой адрес и оформить заказ
+            if (addressLooksOff(address)) { updateAddressHint(); if (!confirm(msg('addrConfirm', { a: address }))) return; }
 
             if (serverCfg) { await submitOrderToServer(name, phone, address, lines); return; }
 
@@ -2105,7 +2298,7 @@
                     const data = await res.json();
                     if (!res.ok || !data.redirectUrl) throw new Error('bad response');
                     state.customerOrders.unshift(order);
-                    cart = []; persistCart(); persist();
+                    cart = []; persistCart(); markOrderPlaced(); persist();
                     await syncOrderToCloud(order);
                     window.location.href = data.redirectUrl;
                 } catch (e) {
@@ -2118,12 +2311,25 @@
         }
 
         /* ---------- «Мои заказы»: статусы, трекинг, подтверждение получения ---------- */
-        const ORDER_FINAL = ['delivered', 'cancelled', 'failed', 'refunded'];
+        const ORDER_FINAL = ['delivered', 'cancelled', 'failed', 'refunded', 'cancelled_refunded'];
+        // Отменить можно только до передачи в доставку («Передан в доставку» / «Доставлен» — уже нельзя)
+        const CUSTOMER_CANCEL_DISPLAY = ['new', 'paid', 'confirmed', 'packing', 'pending_payment'];
+        function customerCanCancel(ord, st) {
+            if (ord.server) return typeof ord.canCancel === 'boolean' ? ord.canCancel && CUSTOMER_CANCEL_DISPLAY.includes(st) : CUSTOMER_CANCEL_DISPLAY.includes(st);
+            return ord.status === 'new';
+        }
+        function refundInfoHtml(ord, st) {
+            if (st === 'cancelled_refund_pending') return '<div class="field-hint warn" style="margin:0 0 0.75rem;">↩️ ' + esc(msg('custCancelOkRefund')) + '</div>';
+            if (st === 'cancelled_refunded') return '<div class="refund-done" style="margin:0 0 0.75rem;">✅ ' + esc(msg('refundDoneAt')) + (ord.refundConfirmedAt ? ' — ' + esc(new Date(ord.refundConfirmedAt).toLocaleString()) : '') + '</div>';
+            return '';
+        }
 
         function applyServerStatus(ord, pub) {
             if (!pub || typeof pub.display !== 'string') return;
             ord.display = pub.display; ord.stage = pub.stage; ord.paid = !!pub.paid;
             ord.tracking = pub.tracking || null; ord.history = Array.isArray(pub.history) ? pub.history : [];
+            if (typeof pub.canCancel === 'boolean') ord.canCancel = pub.canCancel;
+            ord.refundConfirmedAt = pub.refundConfirmedAt || null;
             ord.status = pub.display;
         }
 
@@ -2155,6 +2361,7 @@
             container.innerHTML = orders.map(ord => {
                 const st = ord.display || ord.status;
                 const canConfirm = ord.server ? st === 'shipped' : ord.status === 'new';
+                const canCancel = customerCanCancel(ord, st);
                 return `
                 <div style="background:#fafaf9; border:1px solid var(--border); border-radius:1rem; padding:1.25rem; margin-bottom:1rem;">
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem; flex-wrap:wrap; gap:0.5rem;">
@@ -2163,12 +2370,13 @@
                     </div>
                     <div style="font-size:0.9rem; color:var(--text-light); margin-bottom:0.75rem;">📅 ${esc(ord.time)} | 📍 ${esc(ord.address)}</div>
                     <div style="font-size:0.92rem; margin-bottom:0.75rem;"><strong>${esc(msg('items'))}:</strong> ${ord.items.map(i => esc(getLocalized(i.name)) + ' (' + esc(i.qty) + ' ' + esc(msg('pcs')) + ')').join(', ')}</div>
-                    ${trackingHtml(ord)}${historyHtml(ord)}
+                    ${trackingHtml(ord)}${refundInfoHtml(ord, st)}${historyHtml(ord)}
                     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;">
                         <span style="font-weight:800; font-size:1.1rem; color:var(--primary);">${esc(msg('sum'))}: ${esc(ord.total)} ₾</span>
                         ${st === 'delivered'
                             ? `<span style="color:#059669; font-weight:700; font-size:0.9rem;">${esc(msg('received'))}</span>`
                             : (canConfirm ? `<button type="button" class="btn" style="background:#059669; padding:0.5rem 1rem; font-size:0.85rem;" onclick="confirmOrderReceived('${esc(ord.id)}')">${esc(msg('confirmRecv'))}</button>` : '')}
+                        ${canCancel ? `<button type="button" class="btn cust-cancel-btn" onclick="cancelCustomerOrder('${esc(ord.id)}')">${esc(msg('custCancelBtn'))}</button>` : ''}
                     </div>
                 </div>`;
             }).join('');
@@ -2190,6 +2398,38 @@
             persist();
             renderCustomerOrders();
             alert(msg('thanksRecv'));
+        }
+
+        // Покупатель отменяет заказ сам (только до передачи в доставку). Возврат денег — вручную администратором
+        async function cancelCustomerOrder(orderId) {
+            const ord = (state.customerOrders || []).find(o => o.id === orderId);
+            if (!ord) return;
+            if (!confirm(msg('custCancelConfirm', { id: ord.id }))) return;
+            if (ord.server) {
+                try {
+                    const r = await srvFetch('/api/v1/orders/cancel', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ orderId: ord.id, phone: ord.phone }) }, 10000);
+                    if (r.ok && r.data) {
+                        applyServerStatus(ord, r.data); persist(); renderCustomerOrders();
+                        alert(ord.display === 'cancelled_refund_pending' ? msg('custCancelOkRefund') : msg('custCancelOk'));
+                        return;
+                    }
+                    if (r.status === 409) {
+                        try { const st = await srvFetch('/api/v1/orders/status', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ orderId: ord.id, phone: ord.phone }) }, 10000); if (st.ok) applyServerStatus(ord, st.data); } catch (e) {}
+                        persist(); renderCustomerOrders();
+                        alert(msg('custCancelLate'));
+                        return;
+                    }
+                    alert(r.status === 429 ? msg('tryLater') : msg('serverErr'));
+                } catch (e) { alert(msg('serverErr')); }
+                return;
+            }
+            if (ord.status !== 'new') { alert(msg('custCancelLate')); return; }
+            ord.status = 'cancelled';
+            updateOrderStatusInCloud(ord.id, 'cancelled');
+            logSecurityEvent('ORDER_CANCEL', 'Покупатель отменил заказ ' + ord.id);
+            sendTelegramMessage('❌ <b>Заказ ' + tgEsc(ord.id) + ' отменён покупателем</b> (оплаты не было)');
+            persist(); renderCustomerOrders();
+            alert(msg('custCancelOk'));
         }
 
         // Подтягиваем свежие статусы заказов, оформленных через сервер (оплата, этапы, трекинг).
@@ -2452,20 +2692,28 @@
         }
 
         /* ---------- роли ---------- */
-        const ALL_TABS = ['productsTab', 'rolesTab', 'storyTab', 'deliveryTab', 'settingsTab', 'notifTab', 'apiTab', 'ordersAdminTab', 'adminReviewsTab', 'adminChatTab', 'exportTab'];
+        const ALL_TABS = ['productsTab', 'rolesTab', 'storyTab', 'deliveryTab', 'settingsTab', 'notifTab', 'apiTab', 'ordersAdminTab', 'staffOrdersTab', 'adminReviewsTab', 'adminChatTab', 'exportTab'];
+        // staffOrdersTab — облегчённый список заказов для уведомления клиентов (младшие администраторы, STAFF_TOKEN)
         const ROLE_TABS = {
-            super: ALL_TABS,
-            senior: ALL_TABS.filter(t => t !== 'rolesTab'),
-            junior: ['productsTab', 'adminReviewsTab', 'adminChatTab']
+            super: ALL_TABS.filter(t => t !== 'staffOrdersTab'),
+            senior: ALL_TABS.filter(t => t !== 'rolesTab' && t !== 'staffOrdersTab'),
+            junior: ['productsTab', 'staffOrdersTab', 'adminReviewsTab', 'adminChatTab']
         };
-        const TAB_BTN = { productsTab: 'tabProd', rolesTab: 'tabRoles', storyTab: 'tabStory', deliveryTab: 'tabDeliveryAdmin', settingsTab: 'tabSettings', notifTab: 'tabNotif', apiTab: 'tabApi', ordersAdminTab: 'tabOrdersAdmin', adminReviewsTab: 'tabReviews', adminChatTab: 'tabChat', exportTab: 'tabExport' };
+        // Вкладки, которые открываются только после проверки ADMIN_TOKEN сервером (один ввод — все четыре)
+        const PROTECTED_TABS = ['apiTab', 'ordersAdminTab', 'rolesTab', 'notifTab'];
+        const TAB_BTN = { productsTab: 'tabProd', rolesTab: 'tabRoles', storyTab: 'tabStory', deliveryTab: 'tabDeliveryAdmin', settingsTab: 'tabSettings', notifTab: 'tabNotif', apiTab: 'tabApi', ordersAdminTab: 'tabOrdersAdmin', adminReviewsTab: 'tabReviews', adminChatTab: 'tabChat', exportTab: 'tabExport', staffOrdersTab: 'tabStaffOrders' };
 
         function can(tabId) { return !!loggedInAdminRole && (ROLE_TABS[loggedInAdminRole] || []).includes(tabId); }
-        function requireAccess(tabId) { if (can(tabId)) return true; alert(msg('noRights')); return false; }
+        function requireAccess(tabId) {
+            if (!can(tabId)) { alert(msg('noRights')); return false; }
+            if (PROTECTED_TABS.includes(tabId) && !gateOpen()) { alert(msg('gateNeedToken')); return false; }
+            return true;
+        }
 
         function applyRoleUI() {
             ALL_TABS.forEach(t => { byId(TAB_BTN[t]).style.display = can(t) ? '' : 'none'; });
             byId('superAdminOnlyControls').style.display = loggedInAdminRole === 'super' ? 'block' : 'none';
+            applyGates();
         }
 
         function switchAdminTab(tabId, btn) {
@@ -2483,6 +2731,9 @@
             if (tabId === 'ordersAdminTab') { renderServerBoxes(); refreshAdminOrders(); }
             if (tabId === 'apiTab') renderGatewayPanel();
             if (tabId === 'notifTab') { ensurePanelMode(); applyTelegramPanelMode(); }
+            if (tabId === 'rolesTab') renderAdminsList();
+            if (tabId === 'staffOrdersTab') { if (staffToken) refreshStaffOrders(); else renderStaffOrders(); }
+            if (PROTECTED_TABS.includes(tabId)) applyGates();
         }
 
         /* ---------- авторизация ---------- */
@@ -2546,6 +2797,10 @@
         function logoutAdmin() {
             logSecurityEvent('LOGOUT', 'Выход администратора: ' + loggedInAdminName);
             loggedInAdminRole = null; loggedInAdminName = ''; loggedInAdminId = null; selectedAdminChatSessionId = null;
+            // Полный сброс защищённой сессии: ADMIN_TOKEN и STAFF_TOKEN забываются, данные защищённых вкладок убираются со страницы
+            srvSetToken(''); srvVerified = false; srvPayments = null; srvOrders = []; srvOrdersLoaded = false;
+            staffToken = ''; staffOrders = []; staffError = '';
+            applyGates(); fillTelegramFields(); renderOrdersAdmin(); renderStaffOrders(); renderAdminsList();
             byId('adminDashboard').style.display = 'none';
             byId('adminLoginBox').style.display = 'block';
             switchView('shop');
@@ -2554,6 +2809,7 @@
         /* ---------- администраторы ---------- */
         function addNewAdmin() {
             if (loggedInAdminRole !== 'super') { alert(msg('noRights')); return; }
+            if (!gateOpen()) { alert(msg('gateNeedToken')); return; }
             const name = byId('newAdminName').value.trim();
             const email = byId('newAdminEmail').value.trim().toLowerCase();
             const pin = byId('newAdminPin').value.trim();
@@ -2572,6 +2828,7 @@
 
         function deleteAdmin(id) {
             if (loggedInAdminRole !== 'super') { alert(msg('noRights')); return; }
+            if (!gateOpen()) { alert(msg('gateNeedToken')); return; }
             const a = state.admins.find(x => x.id === id);
             if (!a || a.role === 'super' || state.admins.length <= 1) { alert(msg('lastAdmin')); return; }
             if (confirm(msg('confirmDelAdmin'))) {
@@ -2583,6 +2840,7 @@
 
         function changeAdminPin(id) {
             if (loggedInAdminRole !== 'super') { alert(msg('noRights')); return; }
+            if (!gateOpen()) { alert(msg('gateNeedToken')); return; }
             const a = state.admins.find(x => x.id === id);
             if (!a) return;
             const pin = (prompt(msg('newPinPrompt')) || '').trim();
@@ -2598,6 +2856,7 @@
         function renderAdminsList() {
             const c = byId('adminsListContainer');
             if (!c) return;
+            if (!gateOpen()) { c.innerHTML = ''; return; } // PIN-коды не попадают на страницу до ввода ADMIN_TOKEN
             if (!state.admins.length) { c.innerHTML = '<p style="color:var(--text-light); text-align:center; padding:1rem;">' + esc(msg('noAdmins')) + '</p>'; return; }
             const roleLabel = r => r === 'super' ? msg('roleSuper') : (r === 'senior' ? msg('roleSenior') : msg('roleJunior'));
             const roleColor = r => r === 'super' ? ['#dbeafe', '#1e40af'] : (r === 'senior' ? ['#dcfce7', '#166534'] : ['#fef3c7', '#92400e']);
@@ -2650,9 +2909,11 @@
                 const cur = Math.min(productSlideIndices[p.id] || 0, imgs.length - 1);
                 const multi = imgs.length > 1;
                 const rating = p.rating || 5;
+                const oos = p.inStock === false;
                 return `
-                <div class="product-card">
+                <div class="product-card${oos ? ' out-of-stock' : ''}">
                     <div class="product-img-container" ontouchstart="handleTouchStart(event)" ontouchend="handleTouchEnd(event, ${p.id})">
+                        ${oos ? '<span class="stock-badge">' + esc(msg('outOfStock')) + '</span>' : ''}
                         <img id="prod-img-${p.id}" src="${esc(safeImg(imgs[cur]))}" class="product-img" alt="${esc(getLocalized(p.name))}" onerror="this.onerror=null;this.src='${FALLBACK_IMG}'">
                         ${multi ? `
                             <button type="button" class="slider-btn prev" onclick="slideProduct(${p.id}, -1)">❮</button>
@@ -2665,7 +2926,7 @@
                         <div class="product-desc">${esc(getLocalized(p.desc))}</div>
                         <div class="product-footer">
                             <div class="product-price">${esc(p.price)} ₾</div>
-                            <button type="button" class="btn" onclick="addToCart(${p.id})">${esc(t.buyBtnText || 'Купить')}</button>
+                            <button type="button" class="btn"${oos ? ' disabled aria-disabled="true" title="' + esc(msg('outOfStock')) + '"' : ''} onclick="addToCart(${p.id})">${esc(t.buyBtnText || 'Купить')}</button>
                         </div>
                     </div>
                 </div>`;
@@ -2691,9 +2952,7 @@
             byId('settingPhone').value = s.phone || '';
             byId('settingEmail').value = s.email || '';
             byId('settingAdminCard').value = s.adminCard || '';
-            byId('settingTgToken').value = s.tgToken || '';
-            byId('settingTgChatId').value = s.tgChatId || '';
-            byId('toggleTgAlerts').checked = s.tgAlerts === true;
+            fillTelegramFields();
             byId('toggleShowDelivery').checked = s.showDelivery !== false;
             [['editBannerDesc', 'bannerDesc'], ['editDelZone', 'delZone'], ['editDelPrice', 'delPrice']].forEach(([id, key]) => {
                 byId(id).value = s[key][currentLang] || '';
@@ -2719,7 +2978,7 @@
                     <div class="admin-product-info">
                         <img src="${esc(safeImg(p.images[0]))}" class="admin-product-thumb" alt="">
                         <div>
-                            <strong>${esc(getLocalized(p.name))}</strong>
+                            <strong>${esc(getLocalized(p.name))}</strong>${p.inStock === false ? '<span class="stock-tag">' + esc(msg('outOfStock')) + '</span>' : ''}
                             <div style="font-size:0.85rem; color:var(--text-light);">${esc(p.price)} ₾ • ${esc(msg('photos'))}: ${p.images.length}</div>
                         </div>
                     </div>
@@ -2741,6 +3000,8 @@
                     </div>`;
                 }).join('');
             }
+
+            if (!gateOpen()) lc.innerHTML = ''; // журнал безопасности — только после ADMIN_TOKEN
 
             byId('adminReviewsList').innerHTML = state.reviews.map(r => `
                 <div class="admin-product-item">
@@ -2901,6 +3162,7 @@
                 byId('prodDesc' + L).value = p ? (p.desc[L.toLowerCase()] || '') : '';
             });
             byId('prodPrice').value = p ? p.price : '';
+            byId('prodInStock').checked = p ? p.inStock !== false : true; // новый товар — «В наличии» по умолчанию
             currentModalImages = p ? [...p.images] : [];
             renderGalleryGrid('product');
         }
@@ -2913,13 +3175,14 @@
             const price = parseFloat(byId('prodPrice').value);
             if (!Object.values(name).some(Boolean) || !isFinite(price) || price < 0) { alert(msg('fillNamePrice')); return; }
             const images = currentModalImages.length ? [...currentModalImages] : [FALLBACK_IMG];
+            const inStock = byId('prodInStock').checked;
             const id = byId('editProductId').value;
             if (id) {
                 const p = state.products.find(x => x.id == id);
-                if (p) { p.name = name; p.desc = desc; p.price = price; p.images = images; }
+                if (p) { p.name = name; p.desc = desc; p.price = price; p.images = images; p.inStock = inStock; }
             } else {
                 const newId = state.products.reduce((m, x) => Math.max(m, x.id), 0) + 1;
-                state.products.push({ id: newId, name, price, desc, images, rating: 5, reviewsCount: 0 });
+                state.products.push({ id: newId, name, price, desc, images, rating: 5, reviewsCount: 0, inStock });
             }
             saveData(); closeProductModal();
         }
@@ -2987,10 +3250,38 @@
         const STAGES = ['new', 'confirmed', 'packing', 'shipped', 'delivered', 'cancelled'];
         let srvPayments = null, srvOrders = [], srvOrdersFilter = 'active', srvOrdersLoading = false, srvOrdersError = '', srvSyncSig = '';
 
+        // Токен живёт только в переменной (память вкладки) — ни localStorage, ни sessionStorage
         function srvSetToken(t) {
             srvToken = t || '';
-            if (isPanel()) return; // в защищённом режиме пароль никогда не попадает в хранилище браузера
-            try { if (srvToken) sessionStorage.setItem(SRV_TOKEN_KEY, srvToken); else sessionStorage.removeItem(SRV_TOKEN_KEY); } catch (e) {}
+            if (!srvToken) srvVerified = false;
+        }
+
+        /* --- единая защита вкладок «Оплата и API», «Заказы и доставка», «Роли администраторов», «Telegram и Инструкция» --- */
+        function isMainAdmin() { return loggedInAdminRole === 'super' || loggedInAdminRole === 'senior'; }
+        function gateOpen() { return !!loggedInAdminRole && isMainAdmin() && (isPanel() || (!!srvToken && srvVerified)); }
+        function gateHtml() {
+            const head = '<div class="gate-title">🔒 ' + esc(msg('gateTitle')) + '</div>';
+            if (!isMainAdmin()) return '<div class="srv-box">' + head + '<div class="srv-note">' + esc(msg('gateNoRights')) + '</div></div>';
+            if (!serverBase()) return '<div class="srv-box">' + head + '<div class="srv-note warn">' + esc(msg('srvNoServer')) + '</div></div>';
+            return '<div class="srv-box">' + head + '<label>' + esc(msg('srvTokenLabel')) + '</label>' +
+                '<div style="display:flex; gap:0.5rem; flex-wrap:wrap;"><input type="password" class="srv-token-input" autocomplete="off" spellcheck="false" placeholder="ADMIN_TOKEN" style="flex:1; min-width:200px;">' +
+                '<button type="button" class="btn btn-sm" data-srv="connect">' + esc(msg('srvConnect')) + '</button></div>' +
+                '<div class="srv-note">' + esc(msg('gateHint')) + '</div></div>';
+        }
+        function applyGates() {
+            const open = gateOpen();
+            PROTECTED_TABS.forEach(id => {
+                const sec = byId(id);
+                if (!sec) return;
+                let g = sec.querySelector(':scope > .token-gate');
+                if (!g) { g = document.createElement('div'); g.className = 'token-gate'; sec.insertBefore(g, sec.firstChild); }
+                sec.classList.toggle('gate-locked', !open);
+                g.innerHTML = open ? '' : gateHtml();
+            });
+        }
+        function afterGateChange() {
+            applyGates(); renderServerBoxes(); renderGatewayPanel(); renderAdmin(); fillTelegramFields(); applyTelegramPanelMode();
+            if (gateOpen() && srvToken) { refreshAdminOrders(); srvAutoSync(); } else renderOrdersAdmin();
         }
         // Запрос к админ-API сервера. Пароль живёт только в этой вкладке браузера (sessionStorage) и никуда не сохраняется.
         async function srvAdmin(method, path, body) {
@@ -3002,12 +3293,13 @@
                 if (r.status === 401 || r.status === 429 || (r.status === 409 && r.data && r.data.error === 'setup_required')) throw new MasterError(r.status, r.data);
                 return r;
             }
-            if (r.status === 401) { srvSetToken(''); srvPayments = null; renderServerBoxes(); }
+            if (r.status === 401) { srvSetToken(''); srvPayments = null; renderServerBoxes(); applyGates(); }
             return r;
         }
 
         function srvBoxHtml() {
             if (isPanel()) return '<div class="srv-box ok">🔐 ' + esc(msg('pnGuard')) + '</div>';
+            if (!isMainAdmin()) return ''; // у младших администраторов поля ADMIN_TOKEN нет вообще
             if (!serverBase()) return '<div class="srv-note">' + esc(msg('srvNoServer')) + '</div>';
             if (srvToken) return '<div class="srv-box ok">✅ ' + esc(msg('srvConnected')) + ' <button type="button" class="btn btn-outline btn-sm" data-srv="disconnect">' + esc(msg('srvDisconnect')) + '</button></div>';
             return '<div class="srv-box"><label>' + esc(msg('srvTokenLabel')) + '</label>' +
@@ -3017,20 +3309,26 @@
         }
         function renderServerBoxes() { ensurePanelMode(); ['srvBoxPay', 'srvBoxOrders'].forEach(id => { const el = byId(id); if (el) el.innerHTML = srvBoxHtml(); }); }
 
+        // Проверка ADMIN_TOKEN сервером. Верный токен открывает сразу все 4 защищённые вкладки до выхода/обновления/закрытия страницы
         async function srvConnect(token) {
+            if (!isMainAdmin()) { alert(msg('noRights')); return; }
             token = String(token || '').trim();
             if (token.length < 8) { alert(msg('srvBadToken')); return; }
-            srvSetToken(token);
-            const r = await srvAdmin('GET', '/payments');
+            srvSetToken(token); srvVerified = false;
+            let r;
+            try { r = await srvAdmin('GET', '/session'); } catch (e) { r = { ok: false, status: 0 }; }
             if (r.status === 404) { srvSetToken(''); alert(msg('srvNoAdmin')); }
-            else if (r.status === 401) alert(msg('srvBadToken'));
+            else if (r.status === 401) { srvSetToken(''); alert(msg('srvBadToken')); }
             else if (!r.ok) { srvSetToken(''); alert(msg('serverErr')); }
-            else { srvPayments = r.data; await loadServerConfig(true); }
-            renderServerBoxes();
-            renderGatewayPanel();
-            if (srvToken) refreshAdminOrders();
+            else {
+                srvVerified = true;
+                logSecurityEvent('ADMIN_TOKEN_OK', 'Защищённые вкладки открыты: ' + loggedInAdminName);
+                try { const pr = await srvAdmin('GET', '/payments'); if (pr.ok) srvPayments = pr.data; } catch (e) {}
+                await loadServerConfig(true);
+            }
+            afterGateChange();
         }
-        function srvDisconnect() { srvSetToken(''); srvPayments = null; srvOrders = []; renderServerBoxes(); renderGatewayPanel(); renderOrdersAdmin(); }
+        function srvDisconnect() { srvSetToken(''); srvVerified = false; srvPayments = null; srvOrders = []; afterGateChange(); }
 
         /* --- платёжные шлюзы и каталог --- */
         async function renderGatewayPanel() {
@@ -3067,7 +3365,7 @@
             if (serverCfg) updateCatalogBadge();
         }
 
-        function catalogPayload() { return (state.products || []).filter(p => p.price > 0).map(p => ({ id: p.id, price: p.price, name: p.name })); }
+        function catalogPayload() { return (state.products || []).filter(p => p.price > 0).map(p => ({ id: p.id, price: p.price, name: p.name, inStock: p.inStock !== false })); }
 
         async function updateCatalogBadge() {
             const badge = byId('catalogBadge');
@@ -3076,8 +3374,9 @@
                 const r = await srvFetch('/api/v1/products', null, 8000);
                 if (!r.ok || !Array.isArray(r.data)) throw new Error('x');
                 const srv = new Map(r.data.map(p => [Number(p.id), Number(p.priceTetri)]));
+                const srvStock = new Map(r.data.map(p => [Number(p.id), p.inStock !== false]));
                 const local = catalogPayload();
-                const same = local.length === srv.size && local.every(p => srv.get(p.id) === Math.round(p.price * 100));
+                const same = local.length === srv.size && local.every(p => srv.get(p.id) === Math.round(p.price * 100) && srvStock.get(p.id) === p.inStock);
                 badge.className = 'ord-badge ' + (same ? 'ok' : 'warn');
                 badge.textContent = same ? '✅ ' + msg('catOk') : '⚠️ ' + msg('catDiff');
             } catch (e) { badge.textContent = '—'; }
@@ -3115,10 +3414,11 @@
         const fmtDate = iso => { try { return new Date(iso).toLocaleString(); } catch (e) { return ''; } };
         const FILTERS = {
             active: o => !['delivered', 'cancelled', 'failed', 'refunded', 'pending_payment'].includes(o.display),
+            refund: o => !!o.refundNeeded,
             pending: o => ['pending_payment', 'review'].includes(o.display),
             shipped: o => o.display === 'shipped',
             done: o => o.display === 'delivered',
-            closed: o => ['cancelled', 'failed', 'refunded'].includes(o.display),
+            closed: o => ['cancelled', 'failed', 'refunded', 'cancelled_refund_pending', 'cancelled_refunded'].includes(o.display),
             all: () => true
         };
 
@@ -3134,15 +3434,19 @@
             const online = !!o.provider;
             const payBadge = o.paid ? '<span class="ord-badge ok">' + esc(msg('payPaid')) + '</span>' : '<span class="ord-badge warn">' + esc(msg(online ? 'st_' + o.display : 'payUnpaid')) + '</span>';
             const markPaid = (!online && !o.paid && o.stage !== 'cancelled') ? '<button type="button" class="btn btn-outline btn-sm" data-ord="paid">' + esc(msg('ordMarkPaid')) + '</button>' : '';
-            const refund = (o.stage === 'cancelled' && o.paid && online) ? '<div class="srv-note warn">⚠️ ' + esc(msg('ordRefundHint')) + '</div>' : '';
+            // Отменён после оплаты → яркая плашка и ручное подтверждение возврата (автовозврата по API нет)
+            const refund = o.refundNeeded
+                ? '<div class="refund-flag">' + esc(msg('ordRefundNeeded')) + (o.cancelledBy ? ' <span style="font-weight:600; font-size:0.85rem;">(' + esc(msg('cancelledBy_' + o.cancelledBy)) + (o.cancelledAt ? ', ' + esc(fmtDate(o.cancelledAt)) : '') + ')</span>' : '') +
+                  ' <button type="button" class="btn btn-sm" data-ord="refund">' + esc(msg(o.refundState === 'pending' ? 'ordRefundBtn' : 'ordRefundMarkBtn')) + '</button></div><div class="srv-note warn">' + esc(msg('ordRefundManual')) + '</div>'
+                : (o.refundState === 'done' ? '<div class="refund-done">✅ ' + esc(msg('st_cancelled_refunded')) + (o.refundConfirmedAt ? ' — ' + esc(fmtDate(o.refundConfirmedAt)) : '') + '</div>' : '');
             const hist = (o.history || []).map(h => '• ' + esc(msg('st_' + h.key)) + ' — ' + esc(fmtDate(h.at)) + (h.note ? ' (' + esc(h.note) + ')' : '')).join('<br>');
             const field = (key, label, val, ph) => '<div class="form-group" style="margin-bottom:0.5rem;"><label style="font-size:0.8rem;">' + esc(label) + '</label><input type="text" data-field="' + key + '" value="' + esc(val || '') + '"' + (ph ? ' placeholder="' + esc(ph) + '"' : '') + '></div>';
-            return '<div class="ord-card" data-id="' + esc(o.id) + '">' +
+            return '<div class="ord-card' + (o.refundNeeded ? ' refund-needed' : '') + '" data-id="' + esc(o.id) + '">' +
                 '<div class="gw-head"><strong style="color:var(--primary);">#' + esc(o.id) + '</strong><span class="ord-badge">' + esc(msg('st_' + o.display)) + '</span></div>' +
                 '<div style="font-size:0.85rem; color:var(--text-light); margin:0.25rem 0 0.6rem;">📅 ' + esc(fmtDate(o.createdAt)) + ' · ' + esc(msg('method_' + o.method)) + ' · ' + payBadge + '</div>' +
                 '<div style="font-size:0.95rem; line-height:1.6;">👤 <strong>' + esc(o.name) + '</strong> · 📞 <a href="tel:' + esc(String(o.phone).replace(/[^\d+]/g, '')) + '">' + esc(o.phone) + '</a><br>📍 ' + esc(o.address) + '<br>🛒 ' +
                 (o.items || []).map(i => esc(getLocalized(i.name)) + ' × ' + esc(i.qty)).join(', ') + '<br>💰 <strong>' + esc(money(o.totalTetri)) + '</strong></div>' +
-                '<div class="ord-stages">' + stageBtns + '</div>' + markPaid + refund +
+                '<div class="ord-stages">' + stageBtns + '</div>' + markPaid + refund + (o.stage !== 'cancelled' ? notifyBoxHtml(o, 'ord') : '') +
                 '<div class="ord-track"><div style="font-weight:700; font-size:0.9rem; margin-bottom:0.5rem;">' + esc(msg('ordTrackTitle')) + '</div>' +
                 field('courier', msg('ordCourier'), t.courier) + field('code', msg('ordCode'), t.code) + field('url', msg('ordUrl'), t.url, 'https://') + field('note', msg('ordNote'), t.note) +
                 '<button type="button" class="btn btn-sm" data-ord="tracking">' + esc(msg('ordSaveTrack')) + '</button></div>' +
@@ -3159,9 +3463,10 @@
                     (srvOrdersError ? '<div class="srv-note warn">' + esc(srvOrdersError) + '</div>' : '') + '</div>';
                 return;
             }
-            const opts = [['active', 'fActive'], ['pending', 'fPending'], ['shipped', 'fShipped'], ['done', 'fDone'], ['closed', 'fClosed'], ['all', 'fAll']];
+            const opts = [['active', 'fActive'], ['refund', 'fRefund'], ['pending', 'fPending'], ['shipped', 'fShipped'], ['done', 'fDone'], ['closed', 'fClosed'], ['all', 'fAll']];
             const list = srvOrders.filter(FILTERS[srvOrdersFilter] || FILTERS.all);
-            body.innerHTML = '<div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center; margin:1rem 0;">' +
+            const refundN = srvOrders.filter(o => o.refundNeeded).length;
+            body.innerHTML = (refundN ? '<div class="refund-alert">' + esc(msg('ordRefundCount', { n: refundN })) + '</div>' : '') + '<div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center; margin:1rem 0;">' +
                 '<select data-ord-filter style="padding:0.45rem 0.6rem; border-radius:0.6rem; border:1px solid var(--border);">' + opts.map(([k, l]) => '<option value="' + k + '"' + (k === srvOrdersFilter ? ' selected' : '') + '>' + esc(msg(l)) + ' (' + srvOrders.filter(FILTERS[k]).length + ')</option>').join('') + '</select>' +
                 '<button type="button" class="btn btn-outline btn-sm" data-ord="refresh">' + esc(msg('ordRefresh')) + '</button>' + (isPanel() ? '<button type="button" class="btn btn-outline btn-sm" data-ord="hide">' + esc(msg('pnHideOrders')) + '</button>' : '') + '</div>' +
                 (srvOrdersError ? '<div class="srv-note warn">' + esc(srvOrdersError) + '</div>' : '') +
@@ -3201,6 +3506,14 @@
             let r;
             if (act === 'stage') r = await A('POST', '/orders/' + encodeURIComponent(id) + '/stage', { stage: btn.getAttribute('data-stage') });
             else if (act === 'paid') r = await A('POST', '/orders/' + encodeURIComponent(id) + '/paid', {});
+            else if (act === 'refund') {
+                const o = srvOrders.find(x => x.id === id);
+                if (!confirm(msg('ordRefundConfirm', { sum: o ? money(o.totalTetri) : '' }))) return;
+                r = await A('POST', '/orders/' + encodeURIComponent(id) + '/refund-confirm', {});
+                if (r && r.ok) toast(msg('ordRefundDone'));
+            }
+            else if (act === 'notified') r = await A('POST', '/orders/' + encodeURIComponent(id) + '/notified', { by: loggedInAdminName || '' });
+            else if (act === 'copy') { copyText((card.querySelector('[data-field="notice"]') || {}).value || ''); return; }
             else if (act === 'tracking') {
                 const v = k => (card.querySelector('[data-field="' + k + '"]') || {}).value || '';
                 r = await A('POST', '/orders/' + encodeURIComponent(id) + '/tracking', { courier: v('courier'), code: v('code'), url: v('url'), note: v('note') });
@@ -3213,6 +3526,103 @@
             else if (r.status !== 401) alert(msg('serverErr'));
         }
 
+
+        /* --- уведомление клиента о принятии заказа (главные и младшие администраторы) --- */
+        function noticeText(o) {
+            const lang = LANGS.includes(o.lang) ? o.lang : 'ru';
+            const tpl = (MSG[lang] && MSG[lang].ntTpl) || MSG.ru.ntTpl;
+            const sn = (state.settings && state.settings.siteName) || {};
+            const shop = (typeof sn === 'object' ? (sn[lang] || sn.ru || sn.en) : sn) || 'Guldgomi Honey';
+            return tpl.split('{name}').join(String(o.name || '').trim() || '').split('{id}').join(o.id).split('{sum}').join(money(o.totalTetri)).split('{shop}').join(shop);
+        }
+        function notifyBoxHtml(o, kind) {
+            const a = kind === 'staff' ? 'data-staff' : 'data-ord';
+            const done = o.notifiedAt ? '<div style="margin:0.35rem 0;"><span class="notify-ok">' + esc(msg('ntSent')) + ' · ' + esc(fmtDate(o.notifiedAt)) + (o.notifiedBy ? ' · ' + esc(o.notifiedBy) : '') + '</span></div>' : '';
+            return '<div class="notify-box"><div style="font-weight:700; font-size:0.9rem;">' + esc(msg('ntTitle')) + '</div>' + done +
+                '<textarea data-field="notice" spellcheck="true">' + esc(noticeText(o)) + '</textarea>' +
+                '<div class="srv-note" style="margin-top:0;">' + esc(msg('ntHint')) + '</div>' +
+                '<div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-top:0.5rem;"><button type="button" class="btn btn-outline btn-sm" ' + a + '="copy">' + esc(msg('ntCopy')) + '</button>' +
+                '<button type="button" class="btn btn-sm" style="background:#059669;" ' + a + '="notified">' + esc(msg('ntBtn')) + '</button></div></div>';
+        }
+        async function copyText(text) {
+            try { await navigator.clipboard.writeText(text); toast(msg('ntCopied')); return; } catch (e) { /* старый браузер или нет https */ }
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+                document.body.appendChild(ta); ta.select();
+                const ok = document.execCommand('copy'); ta.remove();
+                toast(ok ? msg('ntCopied') : msg('ntCopyFail'));
+            } catch (e) { alert(msg('ntCopyFail')); }
+        }
+
+        /* --- вкладка сотрудника: только список заказов и отметка «Клиент уведомлён» (STAFF_TOKEN) --- */
+        function staffFetch(method, path, body) {
+            return srvFetch('/api/v1/staff' + path, { method, headers: Object.assign({ Authorization: 'Bearer ' + staffToken }, body ? JSON_HEADERS : {}), body: body ? JSON.stringify(body) : undefined }, 15000);
+        }
+        function staffCardHtml(o) {
+            if (!/^ORD-\d+$/.test(String(o.id))) return '';
+            return '<div class="ord-card" data-id="' + esc(o.id) + '"><div class="gw-head"><strong style="color:var(--primary);">#' + esc(o.id) + '</strong><span class="ord-badge">' + esc(msg('st_' + o.display)) + '</span></div>' +
+                '<div style="font-size:0.85rem; color:var(--text-light); margin:0.25rem 0 0.6rem;">📅 ' + esc(fmtDate(o.createdAt)) + ' · ' + esc(msg('method_' + o.method)) + '</div>' +
+                '<div style="font-size:0.95rem; line-height:1.6;">👤 <strong>' + esc(o.name) + '</strong> · 📞 <a href="tel:' + esc(String(o.phone).replace(/[^\d+]/g, '')) + '">' + esc(o.phone) + '</a><br>🛒 ' +
+                (o.items || []).map(i => esc(getLocalized(i.name)) + ' × ' + esc(i.qty)).join(', ') + '<br>💰 <strong>' + esc(money(o.totalTetri)) + '</strong></div>' + notifyBoxHtml(o, 'staff') + '</div>';
+        }
+        function renderStaffOrders() {
+            const el = byId('staffOrdersBody');
+            if (!el) return;
+            if (!loggedInAdminRole || !can('staffOrdersTab')) { el.innerHTML = ''; return; }
+            if (!serverBase()) { el.innerHTML = '<div class="srv-note warn">' + esc(msg('srvNoServer')) + '</div>'; return; }
+            const warn = staffError ? '<div class="srv-note warn">' + esc(staffError) + '</div>' : '';
+            if (!staffToken) {
+                el.innerHTML = '<div class="srv-box"><label>' + esc(msg('staffTokenLabel')) + '</label><div style="display:flex; gap:0.5rem; flex-wrap:wrap;">' +
+                    '<input type="password" class="staff-token-input" autocomplete="off" spellcheck="false" placeholder="STAFF_TOKEN" style="flex:1; min-width:200px;">' +
+                    '<button type="button" class="btn btn-sm" data-staff="connect">' + esc(msg('srvConnect')) + '</button></div><div class="srv-note">' + esc(msg('staffTokenHint')) + '</div>' + warn + '</div>';
+                return;
+            }
+            const list = staffOrders.filter(o => !/^cancelled/.test(o.display) && !['failed', 'refunded'].includes(o.display) && (!staffOnlyNew || !o.notifiedAt));
+            el.innerHTML = '<div class="srv-box ok">✅ ' + esc(msg('srvConnected')) + ' <button type="button" class="btn btn-outline btn-sm" data-staff="disconnect">' + esc(msg('srvDisconnect')) + '</button></div>' +
+                '<div style="display:flex; gap:0.75rem; flex-wrap:wrap; align-items:center; margin:0.5rem 0 1rem;"><label style="display:flex; gap:0.4rem; align-items:center; font-size:0.9rem; font-weight:700; cursor:pointer;"><input type="checkbox" data-staff-filter' + (staffOnlyNew ? ' checked' : '') + '> ' + esc(msg('staffOnlyNew')) + '</label>' +
+                '<button type="button" class="btn btn-outline btn-sm" data-staff="refresh">' + esc(msg('ordRefresh')) + '</button></div>' + warn +
+                (staffLoading && !staffOrders.length ? '<p class="srv-note">' + esc(msg('ordLoading')) + '</p>' : (list.length ? list.map(staffCardHtml).join('') : '<p class="srv-note">' + esc(msg('ordNone')) + '</p>'));
+        }
+        async function refreshStaffOrders() {
+            if (!staffToken) { renderStaffOrders(); return 0; }
+            staffLoading = true; renderStaffOrders();
+            let code = 0;
+            try {
+                const r = await staffFetch('GET', '/orders');
+                code = r.status;
+                if (r.ok && Array.isArray(r.data)) { staffOrders = r.data; staffError = ''; }
+                else if (r.status === 401) { staffToken = ''; staffOrders = []; staffError = msg('staffBad'); }
+                else if (r.status === 404) { staffToken = ''; staffOrders = []; staffError = msg('staffNoToken'); }
+                else staffError = msg('serverErr');
+            } catch (e) { staffError = msg('serverErr'); }
+            staffLoading = false; renderStaffOrders();
+            return code;
+        }
+        async function staffAction(act, btn) {
+            if (act === 'connect') {
+                const inp = btn.closest('.srv-box').querySelector('input');
+                const t = String((inp && inp.value) || '').trim();
+                if (t.length < 8) { alert(msg('staffBad')); return; }
+                staffToken = t; staffError = '';
+                await refreshStaffOrders();
+                return;
+            }
+            if (act === 'disconnect') { staffToken = ''; staffOrders = []; staffError = ''; renderStaffOrders(); return; }
+            if (act === 'refresh') { refreshStaffOrders(); return; }
+            const card = btn.closest('.ord-card');
+            const id = card && card.getAttribute('data-id');
+            if (!id) return;
+            if (act === 'copy') { copyText((card.querySelector('[data-field="notice"]') || {}).value || ''); return; }
+            if (act === 'notified') {
+                try {
+                    const r = await staffFetch('POST', '/orders/' + encodeURIComponent(id) + '/notified', { by: loggedInAdminName || '' });
+                    if (r.ok && r.data) { const i = staffOrders.findIndex(x => x.id === id); if (i >= 0) staffOrders[i] = r.data; toast(msg('ntSent')); renderStaffOrders(); }
+                    else if (r.status === 401) { staffToken = ''; staffError = msg('staffBad'); renderStaffOrders(); }
+                    else alert(msg('serverErr'));
+                } catch (e) { alert(msg('serverErr')); }
+            }
+        }
 
         /* ---------- защищённый режим: мастер-пароль при каждом действии, ключи на сервере ---------- */
         class MasterError extends Error { constructor(status, data) { super('master ' + status); this.status = status; this.data = data || {}; } }
@@ -3231,7 +3641,7 @@
             panelModePromise = detectPanelMode().then(() => {
                 panelModePromise = null;
                 if (!panelInfo) return;
-                renderServerBoxes(); renderGatewayPanel(); renderOrdersAdmin(); applyTelegramPanelMode();
+                renderServerBoxes(); renderGatewayPanel(); renderOrdersAdmin(); applyTelegramPanelMode(); applyGates();
             });
         }
 
@@ -3422,8 +3832,9 @@
         (function bindAdminDelegates() {
             const root = byId('adminDashboard');
             root.addEventListener('click', e => {
-                const btn = e.target.closest('[data-srv],[data-ord],[data-gw],[data-pn]');
+                const btn = e.target.closest('[data-srv],[data-ord],[data-gw],[data-pn],[data-staff]');
                 if (!btn || btn.disabled) return;
+                if (btn.hasAttribute('data-staff')) { staffAction(btn.getAttribute('data-staff'), btn); return; }
                 if (btn.hasAttribute('data-srv')) {
                     const act = btn.getAttribute('data-srv');
                     if (act === 'disconnect') srvDisconnect();
@@ -3440,15 +3851,17 @@
             });
             root.addEventListener('change', e => {
                 if (e.target.matches('[data-ord-filter]')) { srvOrdersFilter = e.target.value; renderOrdersAdmin(); }
+                if (e.target.matches('[data-staff-filter]')) { staffOnlyNew = e.target.checked; renderStaffOrders(); }
             });
             root.addEventListener('keydown', e => {
                 if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('srv-token-input')) srvConnect(e.target.value);
+                if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('staff-token-input')) { const b = e.target.closest('.srv-box').querySelector('[data-staff="connect"]'); if (b) staffAction('connect', b); }
             });
             // новые заказы подтягиваем сами, пока открыта вкладка «Заказы» (не трогаем, если вы что-то вводите)
             setInterval(() => {
                 const tab = byId('ordersAdminTab');
-                if (!srvToken || !tab || !tab.classList.contains('active') || document.hidden) return;
-                if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#ordersAdminBody') && /input|select/i.test(document.activeElement.tagName)) return;
+                if (!srvToken || !gateOpen() || !tab || !tab.classList.contains('active') || document.hidden) return;
+                if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#ordersAdminBody') && /input|select|textarea/i.test(document.activeElement.tagName)) return;
                 srvAdmin('GET', '/orders').then(r => { if (r.ok && Array.isArray(r.data)) { srvOrders = r.data; renderOrdersAdmin(); } }).catch(() => {});
             }, 30000);
         })();
@@ -3500,9 +3913,12 @@
 
             const clone = document.documentElement.cloneNode(true);
             ['adminProductList', 'adminsListContainer', 'securityLogContainer', 'adminReviewsList', 'adminChatSessionsList', 'adminChatMessages', 'customerChatMessages',
-             'customerOrdersList', 'customerProducts', 'reviewsList', 'heroGalleryGrid', 'prodGalleryGrid', 'cartItemsContainer', 'awLog', 'awChips', 'ordersAdminBody', 'gatewayPanel', 'secretsPanel', 'tgPanelNote', 'srvBoxPay', 'srvBoxOrders'].forEach(id => {
+             'customerOrdersList', 'customerProducts', 'reviewsList', 'heroGalleryGrid', 'prodGalleryGrid', 'cartItemsContainer', 'awLog', 'awChips', 'ordersAdminBody', 'gatewayPanel', 'secretsPanel', 'tgPanelNote', 'srvBoxPay', 'srvBoxOrders', 'staffOrdersBody', 'orderPhoneHint', 'orderAddressHint'].forEach(id => {
                 const el = clone.querySelector('#' + id); if (el) el.innerHTML = '';
             });
+            clone.querySelectorAll('.token-gate').forEach(g => g.remove());
+            clone.querySelectorAll('.gate-locked').forEach(sec => sec.classList.remove('gate-locked'));
+            ['settingTgToken', 'settingTgChatId'].forEach(id => { const el = clone.querySelector('#' + id); if (el) el.removeAttribute('value'); });
             clone.querySelectorAll('.view').forEach(v => { v.style.display = 'none'; });
             clone.querySelector('#shopView').style.display = 'block';
             clone.querySelector('#adminLoginBox').style.display = 'block';
@@ -3548,6 +3964,11 @@
 
         /* ---------- запуск ---------- */
         applyTranslations();
+        (function bindCheckoutHints() {
+            const ph = byId('orderPhone'), ad = byId('orderAddress');
+            if (ph) { ph.addEventListener('input', () => updatePhoneHint(false)); ph.addEventListener('blur', () => updatePhoneHint(true)); }
+            if (ad) { ad.addEventListener('blur', updateAddressHint); ad.addEventListener('input', () => { if (byId('orderAddressHint').style.display === 'block') updateAddressHint(); }); }
+        })();
         renderPublic();
         updateLockoutUI();
         switchView('shop');
@@ -3563,13 +3984,13 @@
         const AW_MAX_STORED = 30;
         const AW_I18N = {
             ru: { fab: 'Помощник', title: 'ИИ-помощник', sub: 'Отвечает на вопросы о заказе и доставке', ph: 'Напишите вопрос...', greet: 'Здравствуйте! 👋 Я ИИ-помощник магазина. Подскажу по товарам, доставке и оплате.',
-                  chips: ['Сколько стоит доставка?', 'Какие способы оплаты?', 'Какой мёд у вас есть?'], operator: '🔴 Позвать оператора', typing: 'Ассистент печатает...',
+                  chips: ['Сколько стоит доставка?', 'Какие способы оплаты?', 'Какие товары у вас есть?', 'Как оформить возврат?'], operator: '🔴 Позвать оператора', typing: 'Ассистент печатает...',
                   busy: 'Сейчас много обращений — попробуйте через минуту или позовите оператора.', fail: 'Не получилось ответить. Свяжитесь с поддержкой:', offline: 'ИИ-помощник пока не подключён. Свяжитесь с нами:', note: 'ИИ может ошибаться. Не отправляйте здесь номер карты, пароли и личные данные. Важные вопросы уточняйте у оператора.', close: 'Закрыть', open: 'Открыть чат с помощником', send: 'Отправить', handed: 'Передаю вас оператору. Ваш вопрос уже в поле ввода — отправьте его.' },
             ka: { fab: 'ასისტენტი', title: 'AI ასისტენტი', sub: 'პასუხობს შეკვეთასა და მიწოდებაზე', ph: 'დაწერეთ კითხვა...', greet: 'გამარჯობა! 👋 მე ვარ მაღაზიის AI ასისტენტი. დაგეხმარებით პროდუქტებზე, მიწოდებასა და გადახდაზე.',
-                  chips: ['რა ღირს მიწოდება?', 'გადახდის რა მეთოდებია?', 'რა თაფლი გაქვთ?'], operator: '🔴 ოპერატორის გამოძახება', typing: 'ასისტენტი წერს...',
+                  chips: ['რა ღირს მიწოდება?', 'გადახდის რა მეთოდებია?', 'რა პროდუქტები გაქვთ?', 'როგორ დავაბრუნო შეკვეთა?'], operator: '🔴 ოპერატორის გამოძახება', typing: 'ასისტენტი წერს...',
                   busy: 'ახლა ბევრი მიმართვაა — სცადეთ ერთ წუთში ან გამოიძახეთ ოპერატორი.', fail: 'პასუხის გაცემა ვერ მოხერხდა. დაუკავშირდით მხარდაჭერას:', offline: 'AI ასისტენტი ჯერ არ არის ჩართული. დაგვიკავშირდით:', note: 'AI-ს შეიძლება შეეშალოს. ნუ გამოგზავნით ბარათის ნომერს, პაროლებს და პირად მონაცემებს. მნიშვნელოვანი საკითხები დააზუსტეთ ოპერატორთან.', close: 'დახურვა', open: 'ასისტენტთან ჩატის გახსნა', send: 'გაგზავნა', handed: 'გადაგცემთ ოპერატორს. თქვენი კითხვა უკვე ველშია — გააგზავნეთ.' },
             en: { fab: 'Assistant', title: 'AI assistant', sub: 'Answers about orders and delivery', ph: 'Type your question...', greet: 'Hello! 👋 I am the shop\'s AI assistant. I can help with products, delivery and payment.',
-                  chips: ['How much is delivery?', 'What payment methods are there?', 'What honey do you have?'], operator: '🔴 Call operator', typing: 'Assistant is typing...',
+                  chips: ['How much is delivery?', 'What payment methods are there?', 'What products do you have?', 'How do I get a refund?'], operator: '🔴 Call operator', typing: 'Assistant is typing...',
                   busy: 'We are getting many requests — try again in a minute or call an operator.', fail: 'I could not answer. Please contact support:', offline: 'The AI assistant is not connected yet. Contact us:', note: 'AI can make mistakes. Do not send card numbers, passwords or personal data here. Confirm important matters with an operator.', close: 'Close', open: 'Open assistant chat', send: 'Send', handed: 'Handing you over to an operator. Your question is already in the input box — send it.' }
         };
         let awView = 'shop', awOpen = false, awBusy = false, awHistory = [], awMem = null;
