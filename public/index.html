@@ -269,6 +269,11 @@
         .token-gate:empty { display: none; }
         .token-gate .gate-title { font-weight: 800; font-size: 1.05rem; margin-bottom: 0.35rem; }
         .cust-cancel-btn { background: #dc2626; padding: 0.5rem 1rem; font-size: 0.85rem; }
+        .phone-row { display: flex; gap: 0.5rem; align-items: stretch; }
+        .form-group .phone-row select { width: auto; flex: 0 0 auto; max-width: 46%; }
+        .form-group .phone-row input[type="text"] { flex: 1 1 auto; min-width: 0; }
+        .transfer-box { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 0.75rem; padding: 0.7rem 0.9rem; margin-bottom: 0.75rem; font-size: 0.9rem; line-height: 1.65; color: #1e3a8a; word-break: break-word; }
+        .transfer-box code { background: #fff; padding: 0.05rem 0.4rem; border-radius: 4px; font-size: 0.9rem; color: #1e293b; }
     </style>
 </head>
 <body>
@@ -587,6 +592,20 @@
                             <input type="checkbox" id="toggleShowPayCash">
                             <span id="labelToggleShowPayCash">Разрешить наличную оплату при самовывозе</span>
                         </label>
+
+                        <div id="bankTransferBox" class="gw-card" style="margin-top:0.25rem;">
+                            <label class="checkbox-group" for="toggleShowPayTransfer">
+                                <input type="checkbox" id="toggleShowPayTransfer">
+                                <span id="labelToggleShowPayTransfer">🏦 Разрешить оплату банковским переводом</span>
+                            </label>
+                            <div class="form-group"><label id="labelBtIban">IBAN / номер банковского счёта</label><input type="text" id="btIban" placeholder="GE00TB0000000000000000" autocomplete="off" spellcheck="false"></div>
+                            <div class="form-group"><label id="labelBtRecipient">Получатель (имя или название компании)</label><input type="text" id="btRecipient" autocomplete="off" maxlength="120"></div>
+                            <div class="form-group"><label id="labelBtBank">Банк получателя</label><input type="text" id="btBank" placeholder="TBC Bank / Bank of Georgia" autocomplete="off" maxlength="120"></div>
+                            <div class="form-group"><label id="labelBtCard">Номер карты для перевода (необязательно)</label><input type="text" id="btCard" inputmode="numeric" placeholder="0000 0000 0000 0000" autocomplete="off" maxlength="23"></div>
+                            <div class="form-group"><label id="labelBtNote">Комментарий для покупателя (необязательно)</label><input type="text" id="btNote" maxlength="300" autocomplete="off"></div>
+                            <div class="srv-note" id="btHint">Реквизиты хранятся в базе сервера и показываются покупателю только после оформления заказа этим способом. Указывайте только номер карты для приёма переводов — срок действия, CVV и PIN не нужны и не сохраняются. Оплату переводом подтверждайте вручную кнопкой «Оплата получена» в карточке заказа.</div>
+                            <div class="srv-note" id="btStatus"></div>
+                        </div>
                     </div>
 
                     <button type="button" class="btn" onclick="saveApiSettings()" style="width:100%; margin-top:1.5rem; padding: 0.9rem;" id="btnSaveApi">Сохранить параметры API</button>
@@ -670,13 +689,24 @@
 
                 <div id="payNote" style="display:none; font-size:0.85rem; color:#92400e; background:#fffbeb; padding:0.6rem 0.85rem; border-radius:0.75rem; margin-bottom:1rem;"></div>
 
+                <div id="transferPayInfo" class="transfer-box" style="display:none;"></div>
+
                 <div id="apiPaymentFields" style="background: #eff6ff; padding: 1.15rem; border-radius: 0.85rem; border: 1px solid #bfdbfe; margin-bottom: 1rem;">
                     <div style="font-size: 0.9rem; color: #1e40af; font-weight: 700; margin-bottom: 0.4rem;" id="apiPayTitle">🔒 Безопасный эквайринг (Production Ready):</div>
                     <div style="font-size: 0.82rem; color: #1e3a8a; line-height: 1.4; margin-bottom: 0.75rem;" id="apiPayDesc">При нажатии кнопки «Оформить заказ» бэкенд-скрипт программиста перенаправит покупателя на защищенный шлюз банка.</div>
                 </div>
 
                 <div class="form-group"><label id="labelCustName">Ваше имя</label><input type="text" id="orderName" placeholder="Имя"></div>
-                <div class="form-group"><label id="labelCustPhone">Телефон</label><input type="text" id="orderPhone" placeholder="+995 ..." inputmode="tel" autocomplete="tel" maxlength="22"><div id="orderPhoneHint" class="field-hint err" style="display:none;"></div></div>
+                <div class="form-group"><label id="labelCustPhone">Телефон</label>
+                    <div class="phone-row">
+                        <select id="orderPhoneCountry" aria-label="Код страны">
+                            <option value="+995">🇬🇪 +995</option>
+                            <option value="+7">+7</option>
+                            <option value="manual" id="phoneOptManual">✏️ Другой код</option>
+                        </select>
+                        <input type="text" id="orderPhone" placeholder="555 12 34 56" inputmode="tel" autocomplete="tel-national" maxlength="22">
+                    </div>
+                    <div id="orderPhoneHint" class="field-hint err" style="display:none;"></div></div>
                 <div class="form-group"><label id="labelCustAddress">Адрес доставки</label><textarea id="orderAddress" rows="2" placeholder="Город, улица, дом, квартира..."></textarea><div id="orderAddressHint" class="field-hint warn" style="display:none;"></div></div>
                 
                 <div style="display:flex; justify-content:flex-end; gap:0.75rem; margin-top:1.25rem;">
@@ -1690,6 +1720,48 @@
         Object.assign(TRANSLATIONS.ka, { labelProdInStock: '✅ მარაგშია (მოხსენით მონიშვნა, თუ პროდუქტი მარაგში არ არის)', tabStaffOrders: '🔔 შეკვეთის შეტყობინებები', staffOrdersHeading: '🔔 კლიენტისთვის შეკვეთის მიღების შეტყობინება',
             staffOrdersDesc: 'აქ ჩანს ახალი შეკვეთები. აცნობეთ კლიენტს, რომ შეკვეთა მიღებულია (დააკოპირეთ მზა ტექსტი), და მონიშნეთ „კლიენტს ეცნობა“. ეტაპებს, გადახდას და დაბრუნებას მართავს მთავარი ადმინისტრატორი.' });
 
+        /* ---------- банковский перевод и код страны телефона ---------- */
+        Object.assign(MSG.ru, {
+            method_transfer: '🏦 Банковский перевод',
+            transferInfo: 'После нажатия «Оформить заказ» вы увидите реквизиты для перевода. Они также сохранятся в разделе «Мои заказы». В назначении платежа укажите номер заказа. Заказ отправим после поступления оплаты.',
+            transferTitle: '🏦 Реквизиты для оплаты переводом', trAccount: 'IBAN / счёт', trRecipient: 'Получатель', trBank: 'Банк', trCard: 'Карта', trSum: 'Сумма', trRef: 'Назначение платежа', trRefText: 'Оплата заказа {id}',
+            orderOkTransfer: '🎉 Заказ {id} оформлен!\n\nПереведите {sum} по реквизитам:\n{details}\n\nВ назначении платежа укажите: Оплата заказа {id}. Реквизиты сохранены в разделе «Мои заказы».',
+            phoneHint995: 'Для Грузии (+995) введите 9 цифр номера, например 555 12 34 56.',
+            phoneHint7: 'Для кода +7 введите 10 цифр номера, например 912 345 67 89.',
+            phoneHintManual: 'Введите номер с кодом страны, например +374 91 123456 (только цифры, пробелы и дефисы, 9–15 цифр).',
+            btSaved: 'Реквизиты для перевода сохранены на сервере ✅', btBadCard: 'Проверьте номер карты: 13–19 цифр, контрольная сумма не сходится.', btBadAccount: 'Проверьте IBAN / номер счёта: неверный формат или контрольная сумма.',
+            btNeedDetails: 'Чтобы включить оплату переводом, укажите IBAN/счёт или номер карты.', btNotSaved: 'Реквизиты для перевода НЕ сохранены: ', btLoaded: 'Загружено с сервера', btUpdated: 'обновлено',
+            btFromSettings: 'IBAN подставлен из вкладки «Настройки». Нажмите «Сохранить параметры API», чтобы сохранить его на сервере.', btLoad: '🔐 Показать реквизиты перевода', btNeedLoad: 'Реквизиты перевода не загружены — нажмите «Показать реквизиты перевода» и сохраните снова.'
+        });
+        Object.assign(MSG.en, {
+            method_transfer: '🏦 Bank transfer',
+            transferInfo: 'After you press “Place order” you will see the transfer details. They are also saved in “My Orders”. Put the order number in the payment reference. We ship after the payment arrives.',
+            transferTitle: '🏦 Bank transfer details', trAccount: 'IBAN / account', trRecipient: 'Recipient', trBank: 'Bank', trCard: 'Card', trSum: 'Amount', trRef: 'Payment reference', trRefText: 'Payment for order {id}',
+            orderOkTransfer: '🎉 Order {id} placed!\n\nTransfer {sum} to:\n{details}\n\nPayment reference: Payment for order {id}. The details are saved in “My Orders”.',
+            phoneHint995: 'For Georgia (+995) enter the 9-digit number, e.g. 555 12 34 56.',
+            phoneHint7: 'For +7 enter the 10-digit number, e.g. 912 345 67 89.',
+            phoneHintManual: 'Enter the number with the country code, e.g. +374 91 123456 (digits, spaces and dashes only, 9–15 digits).',
+            btSaved: 'Bank transfer details saved on the server ✅', btBadCard: 'Check the card number: 13–19 digits, checksum does not match.', btBadAccount: 'Check the IBAN / account number: invalid format or checksum.',
+            btNeedDetails: 'To enable bank transfer, enter an IBAN/account or a card number.', btNotSaved: 'Bank transfer details were NOT saved: ', btLoaded: 'Loaded from the server', btUpdated: 'updated',
+            btFromSettings: 'The IBAN was taken from the “Settings” tab. Press “Save API settings” to store it on the server.', btLoad: '🔐 Show transfer details', btNeedLoad: 'Transfer details are not loaded — press “Show transfer details” and save again.'
+        });
+        Object.assign(MSG.ka, {
+            method_transfer: '🏦 საბანკო გადარიცხვა',
+            transferInfo: '„შეკვეთის გაფორმებაზე“ დაჭერის შემდეგ გამოჩნდება გადარიცხვის რეკვიზიტები. ისინი შეინახება „ჩემ შეკვეთებშიც“. დანიშნულებაში მიუთითეთ შეკვეთის ნომერი.',
+            transferTitle: '🏦 გადარიცხვის რეკვიზიტები', trAccount: 'IBAN / ანგარიში', trRecipient: 'მიმღები', trBank: 'ბანკი', trCard: 'ბარათი', trSum: 'თანხა', trRef: 'დანიშნულება', trRefText: 'შეკვეთის {id} გადახდა',
+            orderOkTransfer: '🎉 შეკვეთა {id} გაფორმებულია!\n\nგადარიცხეთ {sum}:\n{details}\n\nდანიშნულება: შეკვეთის {id} გადახდა. რეკვიზიტები შენახულია „ჩემ შეკვეთებში“.',
+            phoneHint995: 'საქართველოსთვის (+995) შეიყვანეთ 9 ციფრი, მაგ. 555 12 34 56.',
+            phoneHint7: '+7 კოდისთვის შეიყვანეთ 10 ციფრი, მაგ. 912 345 67 89.',
+            phoneHintManual: 'შეიყვანეთ ნომერი ქვეყნის კოდით, მაგ. +374 91 123456.'
+        });
+        Object.assign(TRANSLATIONS.ru, { btHint: 'Реквизиты хранятся в базе сервера и показываются покупателю только после оформления заказа этим способом. Указывайте только номер карты для приёма переводов — срок действия, CVV и PIN не нужны и не сохраняются. Оплату переводом подтверждайте вручную кнопкой «Оплата получена» в карточке заказа.', phoneOptManual: '✏️ Другой код', labelToggleShowPayTransfer: '🏦 Разрешить оплату банковским переводом', labelBtIban: 'IBAN / номер банковского счёта', labelBtRecipient: 'Получатель (имя или название компании)', labelBtBank: 'Банк получателя', labelBtCard: 'Номер карты для перевода (необязательно)', labelBtNote: 'Комментарий для покупателя (необязательно)',
+            adminCardHint: 'Для оплаты переводом в корзине используются реквизиты из вкладки «Оплата и API» (хранятся на сервере).' });
+        Object.assign(TRANSLATIONS.en, { phoneOptManual: '✏️ Other code', labelToggleShowPayTransfer: '🏦 Allow payment by bank transfer', labelBtIban: 'IBAN / bank account number', labelBtRecipient: 'Recipient (name or company)', labelBtBank: 'Recipient bank', labelBtCard: 'Card number for transfers (optional)', labelBtNote: 'Note for the customer (optional)',
+            btHint: 'The details are stored in the server database and shown to the customer only after they place an order with this method. Enter only the card number for receiving transfers — expiry date, CVV and PIN are not needed and are never stored. Confirm transfer payments manually with “Payment received” in the order card.',
+            adminCardHint: 'Bank transfer in the cart uses the details from the “Payment & API” tab (stored on the server).' });
+        Object.assign(TRANSLATIONS.ka, { phoneOptManual: '✏️ სხვა კოდი', labelToggleShowPayTransfer: '🏦 საბანკო გადარიცხვით გადახდის დაშვება', labelBtIban: 'IBAN / საბანკო ანგარიში', labelBtRecipient: 'მიმღები', labelBtBank: 'მიმღების ბანკი', labelBtCard: 'ბარათის ნომერი გადარიცხვისთვის (არასავალდებულო)', labelBtNote: 'კომენტარი მყიდველისთვის (არასავალდებულო)',
+            adminCardHint: 'კალათაში გადარიცხვისთვის გამოიყენება რეკვიზიტები „გადახდა და API“ ჩანართიდან (ინახება სერვერზე).' });
+
         const PLACEHOLDERS = {
             customerChatInput: 'phChat',
             custChatNameInput: 'phCustChatName',
@@ -1728,6 +1800,7 @@
             try { localStorage.setItem(LANG_KEY, lang); } catch (e) {}
             applyTranslations();
             renderPublic();
+            updatePhonePlaceholder();
             if (loggedInAdminRole) { renderAdmin(); fillAdminForms(); renderOrdersAdmin(); renderGatewayPanel(); applyGates(); renderStaffOrders(); }
             updateLockoutUI();
         }
@@ -1870,6 +1943,8 @@
                 gws.forEach(id => list.push({ id, enabled: true }));
                 if (s.showPayCourier !== false && serverCfg.offline.includes('courier')) list.push({ id: 'courier', enabled: true });
                 if (s.showPayCash !== false && serverCfg.offline.includes('cash')) list.push({ id: 'cash', enabled: true });
+                // Банковский перевод включается флажком в «Оплата и API» и хранится на сервере
+                if (serverCfg.offline.includes('transfer')) list.push({ id: 'transfer', enabled: true });
                 return list;
             }
             if (s.showPayCard !== false) list.push({ id: 'api', enabled: !!PAYMENT_BACKEND_URL });
@@ -1885,6 +1960,8 @@
             selectedPaymentType = type;
             methods.forEach(x => { const b = byId('method_' + x.id); if (b) b.classList.toggle('active', x.id === type); });
             byId('apiPaymentFields').style.display = isOnlineMethod(type) ? 'block' : 'none';
+            const ti = byId('transferPayInfo');
+            if (ti) { ti.textContent = type === 'transfer' ? msg('transferInfo') : ''; ti.style.display = type === 'transfer' ? 'block' : 'none'; }
         }
 
         function methodsSignature() { return availableMethods().map(m => m.id + (m.enabled ? '+' : '-')).join(','); }
@@ -1904,6 +1981,7 @@
             const note = byId('payNote');
             const first = methods.find(m => m.enabled);
             selectedPaymentType = null;
+            const tiBox = byId('transferPayInfo'); if (tiBox) tiBox.style.display = 'none';
             if (first) selectPaymentMethod(first.id); else byId('apiPaymentFields').style.display = 'none';
             const apiOff = methods.some(m => m.id === 'api' && !m.enabled);
             note.textContent = !first ? msg('noMethods') : (apiOff ? msg('payOnlineOff') : '');
@@ -2162,12 +2240,42 @@
             if (parts.some(w => /[a-z]/i.test(w) && /[а-яё]/i.test(w))) return true;   // латиница и кириллица в одном слове
             return false;
         }
+        // Код страны из списка (+995, +7) или ручной ввод полного номера
+        const PHONE_CC_KEY = 'guldgomi_phone_cc';
+        const PHONE_LOCAL_DIGITS = { '+995': 9, '+7': 10 };
+        function phoneCountry() { const el = byId('orderPhoneCountry'); return el ? el.value : 'manual'; }
+        function phoneLocalDigits(cc, raw) {
+            let d = String(raw || '').replace(/\D/g, '');
+            if (cc === '+995' && d.length === 12 && d.startsWith('995')) d = d.slice(3);           // ввели номер вместе с кодом
+            if (cc === '+7' && d.length === 11 && (d[0] === '7' || d[0] === '8')) d = d.slice(1);   // 8 912… или 7 912…
+            return d;
+        }
+        // Полный номер для заказа: «+995 555 12 34 56». При ручном вводе — как ввёл покупатель
+        function composePhone() {
+            const cc = phoneCountry(), raw = byId('orderPhone').value.trim();
+            if (!raw) return '';
+            if (cc === 'manual' || raw.startsWith('+')) return raw;
+            const d = phoneLocalDigits(cc, raw);
+            return d.length === PHONE_LOCAL_DIGITS[cc] ? cc + ' ' + d : cc + ' ' + raw;
+        }
+        function phoneInputValid() {
+            const cc = phoneCountry(), raw = byId('orderPhone').value.trim();
+            if (cc === 'manual' || raw.startsWith('+')) return phoneValid(raw);
+            if (!/^[\d\s().-]+$/.test(raw)) return false;
+            return phoneLocalDigits(cc, raw).length === PHONE_LOCAL_DIGITS[cc];
+        }
+        function phoneHintText() { const cc = phoneCountry(); return cc === '+995' ? msg('phoneHint995') : cc === '+7' ? msg('phoneHint7') : msg('phoneHintManual'); }
+        function updatePhonePlaceholder() {
+            const inp = byId('orderPhone');
+            if (inp) inp.placeholder = { '+995': '555 12 34 56', '+7': '912 345 67 89' }[phoneCountry()] || '+374 91 123456';
+        }
+
         function updatePhoneHint(force) {
             const el = byId('orderPhoneHint'), inp = byId('orderPhone');
             if (!el || !inp) return true;
             const v = inp.value.trim();
-            const bad = !!v && !phoneValid(v) && (force || /[^\d\s().+-]/.test(v) || v.replace(/\D/g, '').length > 15 || document.activeElement !== inp);
-            el.textContent = bad ? msg('phoneHint') : '';
+            const bad = !!v && !phoneInputValid() && (force || /[^\d\s().+-]/.test(v) || v.replace(/\D/g, '').length > 15 || document.activeElement !== inp);
+            el.textContent = bad ? phoneHintText() : '';
             el.style.display = bad ? 'block' : 'none';
             return !bad;
         }
@@ -2226,14 +2334,16 @@
 
                 const r = await srvFetch('/api/v1/orders', {
                     method: 'POST', headers: JSON_HEADERS,
-                    body: JSON.stringify({ customer: { name, phone, address }, items: lines.map(l => ({ id: l.p.id, qty: l.qty })), method, lang: currentLang })
+                    // expectedTotalTetri — сумма, которую покупатель видит в корзине; сервер пересчитывает и сверяет её
+                    body: JSON.stringify({ customer: { name, phone, address }, items: lines.map(l => ({ id: l.p.id, qty: l.qty })), method, lang: currentLang, expectedTotalTetri: lines.reduce((sum, l) => sum + Math.round(l.p.price * 100) * l.qty, 0) })
                 }, 30000);
                 if (!r.ok || !r.data || !r.data.orderId) {
                     const code = r.data && r.data.error;
                     if (code === 'method_unavailable') { await loadServerConfig(true); setupPaymentMethods(); alert(msg('payUnavailable')); }
                     else if (code === 'unknown_product') alert(msg('priceSync'));
                     else if (code === 'out_of_stock') { alert(msg('cartHasOos')); hydrateFromCloud(); }
-                    else if (code === 'bad_phone') { updatePhoneHint(true); alert(msg('badPhone') + '\n' + msg('phoneHint')); }
+                    else if (code === 'bad_phone') { updatePhoneHint(true); alert(msg('badPhone') + '\n' + phoneHintText()); }
+                    else if (code === 'total_mismatch') { alert(msg('priceSync')); hydrateFromCloud(); }
                     else if (code === 'order_too_fast') alert(msg('orderTooFast', { s: 30 }));
                     else if (code === 'too_many_orders') alert(msg('tooManyOrders'));
                     else if (r.status === 429) alert(msg('tryLater'));
@@ -2247,7 +2357,7 @@
                     items: lines.map(l => ({ id: l.p.id, name: l.p.name, price: l.p.price, qty: l.qty })),
                     total: Number(d.totalTetri) / 100, method,
                     status: pending ? 'pending_payment' : 'new', display: pending ? 'pending_payment' : 'new',
-                    time: new Date().toLocaleString(), server: true
+                    time: new Date().toLocaleString(), server: true, transfer: d.transfer || null
                 };
                 if (online) {
                     if (!/^https:\/\//i.test(String(d.redirectUrl || ''))) { alert(msg('payFailed')); return; }
@@ -2257,7 +2367,8 @@
                     return;
                 }
                 finalizeOrder(order);
-                alert(msg('orderOk', { id: order.id }));
+                if (method === 'transfer' && order.transfer) alert(msg('orderOkTransfer', { id: order.id, sum: order.total.toFixed(2) + ' ₾', details: transferLines(order.transfer).join('\n') }));
+                else alert(msg('orderOk', { id: order.id }));
             } catch (e) {
                 alert(online ? msg('payFailed') : msg('orderFailed'));
             } finally { btn.disabled = false; }
@@ -2265,12 +2376,12 @@
 
         async function submitOrder() {
             const name = byId('orderName').value.trim();
-            const phone = byId('orderPhone').value.trim();
+            const phone = composePhone();
             const address = byId('orderAddress').value.trim();
             const lines = cartLines();
             if (!lines.length) { alert(msg('cartEmpty')); return; }
             if (!name || !phone || !address) { alert(msg('fillAll')); return; }
-            if (!phoneValid(phone)) { updatePhoneHint(true); alert(msg('badPhone') + '\n' + msg('phoneHint')); return; }
+            if (!phoneInputValid() || !phoneValid(phone)) { updatePhoneHint(true); alert(msg('badPhone') + '\n' + phoneHintText()); return; }
             if (lines.some(l => l.p.inStock === false)) { alert(msg('cartHasOos')); return; }
             if (!selectedPaymentType) { alert(msg('noMethods')); return; }
             const waitS = orderCooldownLeft();
@@ -2318,6 +2429,19 @@
             if (ord.server) return typeof ord.canCancel === 'boolean' ? ord.canCancel && CUSTOMER_CANCEL_DISPLAY.includes(st) : CUSTOMER_CANCEL_DISPLAY.includes(st);
             return ord.status === 'new';
         }
+        function transferLines(t) {
+            if (!t) return [];
+            return [t.recipient && msg('trRecipient') + ': ' + t.recipient, t.bankName && msg('trBank') + ': ' + t.bankName,
+                t.account && msg('trAccount') + ': ' + t.account, t.cardNumber && msg('trCard') + ': ' + t.cardNumber, t.note].filter(Boolean);
+        }
+        function transferHtml(ord, st) {
+            const t = ord.transfer;
+            if (!t || ord.method !== 'transfer' || ord.paid || /^cancelled|^refunded|^failed/.test(st) || st === 'delivered') return '';
+            const row = (label, val) => val ? esc(label) + ': <code>' + esc(val) + '</code><br>' : '';
+            return '<div class="transfer-box"><strong>' + esc(msg('transferTitle')) + '</strong><br>' + row(msg('trRecipient'), t.recipient) + row(msg('trBank'), t.bankName) +
+                row(msg('trAccount'), t.account) + row(msg('trCard'), t.cardNumber) + row(msg('trSum'), Number(ord.total).toFixed(2) + ' ₾') +
+                row(msg('trRef'), msg('trRefText', { id: ord.id })) + (t.note ? esc(t.note) : '') + '</div>';
+        }
         function refundInfoHtml(ord, st) {
             if (st === 'cancelled_refund_pending') return '<div class="field-hint warn" style="margin:0 0 0.75rem;">↩️ ' + esc(msg('custCancelOkRefund')) + '</div>';
             if (st === 'cancelled_refunded') return '<div class="refund-done" style="margin:0 0 0.75rem;">✅ ' + esc(msg('refundDoneAt')) + (ord.refundConfirmedAt ? ' — ' + esc(new Date(ord.refundConfirmedAt).toLocaleString()) : '') + '</div>';
@@ -2330,6 +2454,7 @@
             ord.tracking = pub.tracking || null; ord.history = Array.isArray(pub.history) ? pub.history : [];
             if (typeof pub.canCancel === 'boolean') ord.canCancel = pub.canCancel;
             ord.refundConfirmedAt = pub.refundConfirmedAt || null;
+            if ('transfer' in pub) ord.transfer = pub.transfer || null;
             ord.status = pub.display;
         }
 
@@ -2370,7 +2495,7 @@
                     </div>
                     <div style="font-size:0.9rem; color:var(--text-light); margin-bottom:0.75rem;">📅 ${esc(ord.time)} | 📍 ${esc(ord.address)}</div>
                     <div style="font-size:0.92rem; margin-bottom:0.75rem;"><strong>${esc(msg('items'))}:</strong> ${ord.items.map(i => esc(getLocalized(i.name)) + ' (' + esc(i.qty) + ' ' + esc(msg('pcs')) + ')').join(', ')}</div>
-                    ${trackingHtml(ord)}${refundInfoHtml(ord, st)}${historyHtml(ord)}
+                    ${transferHtml(ord, st)}${trackingHtml(ord)}${refundInfoHtml(ord, st)}${historyHtml(ord)}
                     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;">
                         <span style="font-weight:800; font-size:1.1rem; color:var(--primary);">${esc(msg('sum'))}: ${esc(ord.total)} ₾</span>
                         ${st === 'delivered'
@@ -2729,7 +2854,7 @@
                 renderAdminChats();
             }
             if (tabId === 'ordersAdminTab') { renderServerBoxes(); refreshAdminOrders(); }
-            if (tabId === 'apiTab') renderGatewayPanel();
+            if (tabId === 'apiTab') { renderGatewayPanel(); loadBankTransfer(); }
             if (tabId === 'notifTab') { ensurePanelMode(); applyTelegramPanelMode(); }
             if (tabId === 'rolesTab') renderAdminsList();
             if (tabId === 'staffOrdersTab') { if (staffToken) refreshStaffOrders(); else renderStaffOrders(); }
@@ -2800,7 +2925,7 @@
             // Полный сброс защищённой сессии: ADMIN_TOKEN и STAFF_TOKEN забываются, данные защищённых вкладок убираются со страницы
             srvSetToken(''); srvVerified = false; srvPayments = null; srvOrders = []; srvOrdersLoaded = false;
             staffToken = ''; staffOrders = []; staffError = '';
-            applyGates(); fillTelegramFields(); renderOrdersAdmin(); renderStaffOrders(); renderAdminsList();
+            applyGates(); fillTelegramFields(); renderOrdersAdmin(); renderStaffOrders(); renderAdminsList(); btClear(); byId('btStatus').textContent = '';
             byId('adminDashboard').style.display = 'none';
             byId('adminLoginBox').style.display = 'block';
             switchView('shop');
@@ -3231,7 +3356,54 @@
             saveData(); fillAdminForms(); alert(msg('saved'));
         }
 
-        function saveApiSettings() {
+        // Реквизиты для перевода: живут в базе сервера (GET/POST /api/v1/admin/bank-transfer), а не в браузере
+        let btLoaded = false;
+        function btFill(d) {
+            byId('toggleShowPayTransfer').checked = !!d.enabled;
+            byId('btIban').value = d.account || '';
+            byId('btRecipient').value = d.recipient || '';
+            byId('btBank').value = d.bankName || '';
+            byId('btCard').value = (d.cardNumber || '').replace(/(\d{4})(?=\d)/g, '$1 ');
+            byId('btNote').value = d.note || '';
+            let note = d.updatedAt ? msg('btLoaded') + ' · ' + msg('btUpdated') + ' ' + fmtDate(d.updatedAt) : '';
+            // перенос: если на сервере ещё пусто, подставим IBAN из вкладки «Настройки»
+            if (!d.account && !d.cardNumber && state.settings && state.settings.adminCard && state.settings.adminCard !== EMBEDDED_DEFAULT_STATE.settings.adminCard) {
+                const m = String(state.settings.adminCard).toUpperCase().match(/[A-Z]{2}\d{2}[A-Z0-9 ]{10,40}/);
+                if (m) { byId('btIban').value = m[0].replace(/\s+/g, ''); note = msg('btFromSettings'); }
+            }
+            byId('btStatus').textContent = note;
+        }
+        function btClear() { ['btIban', 'btRecipient', 'btBank', 'btCard', 'btNote'].forEach(id => { const el = byId(id); if (el) el.value = ''; }); const t = byId('toggleShowPayTransfer'); if (t) t.checked = false; btLoaded = false; }
+        async function loadBankTransfer(userInitiated) {
+            const st = byId('btStatus');
+            if (!st) return;
+            if (!serverBase() || !gateOpen()) { btClear(); st.textContent = ''; return; }
+            if (isPanel() && !userInitiated) {
+                if (!btLoaded) st.innerHTML = '<button type="button" class="btn btn-outline btn-sm" data-bt="load">' + esc(msg('btLoad')) + '</button>';
+                return;
+            }
+            try {
+                const r = await withMaster(() => srvAdmin('GET', '/bank-transfer'));
+                if (r && r.ok && r.data) { btFill(r.data); btLoaded = true; }
+                else if (r && r.status !== 401) st.textContent = msg('serverErr');
+            } catch (e) { st.textContent = msg('serverErr'); }
+        }
+        async function saveBankTransfer() {
+            if (!serverBase() || !gateOpen()) return { ok: true, skipped: true };
+            if (!btLoaded) return isPanel() ? { ok: true, skipped: true } : { ok: false, error: msg('btNeedLoad') };
+            const body = {
+                enabled: byId('toggleShowPayTransfer').checked, account: byId('btIban').value.trim(), recipient: byId('btRecipient').value.trim(),
+                bankName: byId('btBank').value.trim(), cardNumber: byId('btCard').value.trim(), note: byId('btNote').value.trim()
+            };
+            const r = await withMaster(() => srvAdmin('POST', '/bank-transfer', body));
+            if (!r) return { ok: false, error: '' };
+            if (r.ok) { btFill(r.data); await loadServerConfig(true); return { ok: true }; }
+            const code = r.data && r.data.error;
+            const text = { bad_card: msg('btBadCard'), bad_account: msg('btBadAccount'), transfer_details_required: msg('btNeedDetails') }[code] || (r.data && r.data.message) || msg('serverErr');
+            return { ok: false, error: text };
+        }
+
+        async function saveApiSettings() {
             if (!requireAccess('apiTab')) return;
             const s = state.settings;
             s.gateway = byId('settingGateway').value;
@@ -3242,7 +3414,10 @@
             // переключатели «показывать в корзине» для TBC / Банк Грузии / Stripe
             const gwIds = ONLINE_GATEWAYS.filter(id => byId('toggleGw_' + id));
             if (gwIds.length) { s.payGateways = Object.assign({}, s.payGateways); gwIds.forEach(id => { s.payGateways[id] = byId('toggleGw_' + id).checked; }); }
-            saveData(); alert(msg('saved'));
+            saveData();
+            const bt = await saveBankTransfer();
+            if (bt.ok) alert(msg('saved') + (bt.skipped ? '' : '\n' + msg('btSaved')));
+            else if (bt.error) alert(msg('saved') + '\n\n' + msg('btNotSaved') + bt.error);
         }
 
         /* ---------- админка: подключение к серверу, платёжные шлюзы, заказы и доставка ---------- */
@@ -3282,6 +3457,7 @@
         function afterGateChange() {
             applyGates(); renderServerBoxes(); renderGatewayPanel(); renderAdmin(); fillTelegramFields(); applyTelegramPanelMode();
             if (gateOpen() && srvToken) { refreshAdminOrders(); srvAutoSync(); } else renderOrdersAdmin();
+            loadBankTransfer();
         }
         // Запрос к админ-API сервера. Пароль живёт только в этой вкладке браузера (sessionStorage) и никуда не сохраняется.
         async function srvAdmin(method, path, body) {
@@ -3832,8 +4008,9 @@
         (function bindAdminDelegates() {
             const root = byId('adminDashboard');
             root.addEventListener('click', e => {
-                const btn = e.target.closest('[data-srv],[data-ord],[data-gw],[data-pn],[data-staff]');
+                const btn = e.target.closest('[data-srv],[data-ord],[data-gw],[data-pn],[data-staff],[data-bt]');
                 if (!btn || btn.disabled) return;
+                if (btn.hasAttribute('data-bt')) { loadBankTransfer(true); return; }
                 if (btn.hasAttribute('data-staff')) { staffAction(btn.getAttribute('data-staff'), btn); return; }
                 if (btn.hasAttribute('data-srv')) {
                     const act = btn.getAttribute('data-srv');
@@ -3913,7 +4090,7 @@
 
             const clone = document.documentElement.cloneNode(true);
             ['adminProductList', 'adminsListContainer', 'securityLogContainer', 'adminReviewsList', 'adminChatSessionsList', 'adminChatMessages', 'customerChatMessages',
-             'customerOrdersList', 'customerProducts', 'reviewsList', 'heroGalleryGrid', 'prodGalleryGrid', 'cartItemsContainer', 'awLog', 'awChips', 'ordersAdminBody', 'gatewayPanel', 'secretsPanel', 'tgPanelNote', 'srvBoxPay', 'srvBoxOrders', 'staffOrdersBody', 'orderPhoneHint', 'orderAddressHint'].forEach(id => {
+             'customerOrdersList', 'customerProducts', 'reviewsList', 'heroGalleryGrid', 'prodGalleryGrid', 'cartItemsContainer', 'awLog', 'awChips', 'ordersAdminBody', 'gatewayPanel', 'secretsPanel', 'tgPanelNote', 'srvBoxPay', 'srvBoxOrders', 'staffOrdersBody', 'orderPhoneHint', 'orderAddressHint', 'btStatus', 'transferPayInfo'].forEach(id => {
                 const el = clone.querySelector('#' + id); if (el) el.innerHTML = '';
             });
             clone.querySelectorAll('.token-gate').forEach(g => g.remove());
@@ -3967,6 +4144,12 @@
         (function bindCheckoutHints() {
             const ph = byId('orderPhone'), ad = byId('orderAddress');
             if (ph) { ph.addEventListener('input', () => updatePhoneHint(false)); ph.addEventListener('blur', () => updatePhoneHint(true)); }
+            const cc = byId('orderPhoneCountry');
+            if (cc) {
+                try { const saved = localStorage.getItem(PHONE_CC_KEY); if (saved && [...cc.options].some(o => o.value === saved)) cc.value = saved; } catch (e) {}
+                updatePhonePlaceholder();
+                cc.addEventListener('change', () => { try { localStorage.setItem(PHONE_CC_KEY, cc.value); } catch (e) {} updatePhonePlaceholder(); if (byId('orderPhone').value.trim()) updatePhoneHint(true); });
+            }
             if (ad) { ad.addEventListener('blur', updateAddressHint); ad.addEventListener('input', () => { if (byId('orderAddressHint').style.display === 'block') updateAddressHint(); }); }
         })();
         renderPublic();

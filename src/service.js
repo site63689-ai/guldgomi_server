@@ -7,9 +7,13 @@ const crypto = require('node:crypto');
 const { HttpError, clean, digits, nowIso } = require('./util');
 const { analyzeMessage } = require('./analysis');
 const { upsertProducts } = require('./seed');
+const { makeBankTransfer } = require('./bank-transfer');
 
 const LANGS = ['ru', 'ka', 'en'];
 const OFFLINE_METHODS = ['courier', 'cash'];
+// Банковский перевод: без онлайн-шлюза, доступен только если включён в админке и указаны реквизиты
+const TRANSFER = 'transfer';
+const isOfflineMethod = m => OFFLINE_METHODS.includes(m) || m === TRANSFER;
 const ONLINE_METHODS = ['bog', 'tbc', 'stripe'];
 // Этапы выполнения заказа (их отмечает владелец). Оплата хранится отдельно, в поле status.
 const STAGES = ['new', 'confirmed', 'packing', 'shipped', 'delivered', 'cancelled'];
@@ -22,12 +26,18 @@ function isValidPhone(raw) {
   const v = String(raw == null ? '' : raw).trim();
   if (!/^\+?[\d\s().-]+$/.test(v)) return false;
   const n = v.replace(/\D/g, '').length;
-  return n >= 9 && n <= 15;
+  if (n < 9 || n > 15) return false;
+  // Известные коды стран из выпадающего списка корзины: точная длина номера
+  if (/^\+\s*9\s*9\s*5/.test(v)) return n === 12; // Грузия: +995 и 9 цифр
+  if (/^\+\s*7/.test(v)) return n === 11;           // +7 (Россия, Казахстан): +7 и 10 цифр
+  return true;
 }
 const MAX_QTY = 50;
 const MAX_LINES = 30;
+const MAX_TOTAL_TETRI = 10000000; // 100 000 ₾ — защита от ошибочных или подставных заказов
 
 function makeService({ db, cfg, payments, telegram, live = null }) {
+  const bank = makeBankTransfer(db);
   // Уведомление в Telegram, если такой метод есть (в тестах и старых версиях его может не быть)
   const tg = (name, ...args) => {
     try {
@@ -84,7 +94,7 @@ function makeService({ db, cfg, payments, telegram, live = null }) {
   }
 
   function publicMethods() {
-    return { online: payments.enabledNames(), offline: OFFLINE_METHODS };
+    return { online: payments.enabledNames(), offline: bank.available() ? [...OFFLINE_METHODS, TRANSFER] : OFFLINE_METHODS };
   }
 
   const addEvent = (orderId, kind, detail) => q.insertOrderEvent.run(orderId, nowIso(), kind, detail == null ? null : JSON.stringify(detail));
@@ -153,9 +163,16 @@ function makeService({ db, cfg, payments, telegram, live = null }) {
       merged.set(id, Math.min((merged.get(id) || 0) + qty, MAX_QTY));
     }
     const method = String(b.method || '').toLowerCase();
-    if (![...OFFLINE_METHODS, ...ONLINE_METHODS].includes(method)) throw new HttpError(400, 'bad_method', 'Unknown payment method');
+    if (![...OFFLINE_METHODS, TRANSFER, ...ONLINE_METHODS].includes(method)) throw new HttpError(400, 'bad_method', 'Unknown payment method');
+    if (method === TRANSFER && !bank.available()) throw new HttpError(400, 'method_unavailable', 'This payment method is not available');
     const lang = LANGS.includes(b.lang) ? b.lang : 'ru';
-    return { name, phone, address, items: merged, method, lang };
+    // Сумма, которую покупатель видел в корзине (в тетри). Необязательна; если прислана — должна совпасть с расчётом сервера
+    let expectedTotal = null;
+    if (b.expectedTotalTetri !== undefined && b.expectedTotalTetri !== null) {
+      expectedTotal = Number(b.expectedTotalTetri);
+      if (!Number.isInteger(expectedTotal) || expectedTotal < 0) throw new HttpError(400, 'bad_total', 'Invalid expected total');
+    }
+    return { name, phone, address, items: merged, method, lang, expectedTotal };
   }
 
   async function createOrder(body) {
@@ -178,9 +195,13 @@ function makeService({ db, cfg, payments, telegram, live = null }) {
       items.push({ id: p.id, qty, priceTetri: p.price_tetri, name: { ru: p.name_ru, ka: p.name_ka, en: p.name_en } });
       total += p.price_tetri * qty;
     }
-    if (total <= 0) throw new HttpError(400, 'bad_total', 'Order total must be positive');
+    if (!Number.isInteger(total) || total <= 0) throw new HttpError(400, 'bad_total', 'Order total must be positive');
+    if (total > MAX_TOTAL_TETRI) throw new HttpError(400, 'bad_total', 'Order total is too large');
+    // Сумма считается только на сервере по ценам из базы. Если в корзине покупатель видел другую — заказ не создаём,
+    // чтобы он не заплатил сумму, которую не видел (цены поменялись, пока была открыта корзина)
+    if (v.expectedTotal !== null && v.expectedTotal !== total) throw new HttpError(409, 'total_mismatch', `Total changed: server ${total}, cart ${v.expectedTotal}`);
 
-    const online = !OFFLINE_METHODS.includes(v.method);
+    const online = !isOfflineMethod(v.method);
     let provider = null;
     if (online) {
       provider = payments.get(v.method);
@@ -194,6 +215,7 @@ function makeService({ db, cfg, payments, telegram, live = null }) {
 
     if (!online) {
       telegram.newOrder(order);
+      if (v.method === TRANSFER) return { orderId: id, status: 'new', totalTetri: total, transfer: bank.publicDetails() };
       return { orderId: id, status: 'new', totalTetri: total };
     }
 
@@ -219,6 +241,8 @@ function makeService({ db, cfg, payments, telegram, live = null }) {
     // status — состояние оплаты (как раньше); display — то, что показываем покупателю; stage — этап выполнения
     return { orderId: o.id, status: o.status, display: displayStatus(o), stage: o.stage, paid: o.status === 'paid', method: o.method, totalTetri: o.total_tetri, tracking,
       canCancel: canCustomerCancel(o), cancelledAt: o.cancelled_at || null, refundConfirmedAt: o.refund_confirmed_at || null,
+      // Реквизиты для перевода — только владельцу заказа (проверен телефон) и только пока заказ ждёт оплаты
+      transfer: o.method === TRANSFER && o.status === 'new' && o.stage !== 'cancelled' ? bank.publicDetails() : null,
       history: historyOf(o.id).filter(h => !h.internal).map(h => ({ key: h.key, at: h.at })) };
   }
 
@@ -271,7 +295,8 @@ function makeService({ db, cfg, payments, telegram, live = null }) {
     const now = nowIso();
     q.setStage.run(stage, now, stage === 'shipped' ? now : null, stage === 'delivered' ? now : null, o.id);
     // Оплата курьеру/на месте считается полученной, когда заказ вручён
-    if (stage === 'delivered' && o.status === 'new' && !o.provider && q.markPaidOffline.run(now, now, o.id).changes) addEvent(o.id, 'paid', { provider: 'offline', auto: true });
+    // (кроме банковского перевода: его владелец подтверждает вручную, когда деньги пришли на счёт)
+    if (stage === 'delivered' && o.status === 'new' && !o.provider && OFFLINE_METHODS.includes(o.method) && q.markPaidOffline.run(now, now, o.id).changes) addEvent(o.id, 'paid', { provider: 'offline', auto: true });
     addEvent(o.id, 'stage', { from: o.stage, to: stage, note: clean(note, 200) || undefined, by: by || 'admin' });
     // Отмена оплаченного заказа → «ожидает возврата средств» + уведомление в Telegram. Деньги возвращаются вручную.
     if (stage === 'cancelled') afterCancel(o.id, by === 'customer' ? 'customer' : 'admin');
@@ -420,6 +445,12 @@ function makeService({ db, cfg, payments, telegram, live = null }) {
   };
 
   function gatewayInfo() {
+    // Общие предупреждения по переменным Railway для шлюза: опечатки в именах и небезопасный адрес сервера
+    const common = prefix => [
+      ...((cfg.unknownPaymentVars || []).filter(k => k.toUpperCase().startsWith(prefix + '_')).length
+        ? ['Сервер не читает переменные: ' + cfg.unknownPaymentVars.filter(k => k.toUpperCase().startsWith(prefix + '_')).join(', ') + ' — проверьте имя (верхний регистр, без опечаток; список в .env.example)'] : []),
+      ...(cfg.publicBaseUrlInsecure ? ['PUBLIC_BASE_URL начинается не с https:// — банки не отправят уведомления об оплате на такой адрес'] : [])
+    ];
     const url = cfg.publicBaseUrl;
     const urlMissing = cfg.publicBaseUrl && cfg.siteUrl ? [] : ['PUBLIC_BASE_URL'];
     const need = pairs => pairs.filter(([v]) => !v).map(([, n]) => n);
@@ -427,15 +458,16 @@ function makeService({ db, cfg, payments, telegram, live = null }) {
     return [
       { name: 'tbc', label: 'TBC Bank', ready: payments.get('tbc').enabled, mode: null,
         missing: [...need([[cfg.tbc.apiKey, 'TBC_API_KEY'], [cfg.tbc.clientId, 'TBC_CLIENT_ID'], [cfg.tbc.clientSecret, 'TBC_CLIENT_SECRET']]), ...urlMissing],
-        webhookUrl: url ? `${url}/api/v1/webhooks/tbc` : null, webhookWhere: 'Кабинет мерчанта TBC → Website Management → Callback', warnings: [] },
+        webhookUrl: url ? `${url}/api/v1/webhooks/tbc` : null, webhookWhere: 'Кабинет мерчанта TBC → Website Management → Callback', warnings: [...common('TBC')] },
       { name: 'bog', label: 'Bank of Georgia', ready: payments.get('bog').enabled, mode: null,
         missing: [...need([[cfg.bog.clientId, 'BOG_CLIENT_ID'], [cfg.bog.clientSecret, 'BOG_CLIENT_SECRET']]), ...urlMissing],
         webhookUrl: url ? `${url}/api/v1/webhooks/bog` : null, webhookWhere: 'Указывать в кабинете не нужно: сервер передаёт адрес в каждом платеже',
-        warnings: payments.get('bog').enabled && !cfg.bog.publicKey ? ['BOG_CALLBACK_PUBLIC_KEY не задан: подпись callback не проверяется (статус всё равно перепроверяется через API банка)'] : [] },
+        warnings: [...common('BOG'), ...(cfg.bog.publicKeyError ? [cfg.bog.publicKeyError] : payments.get('bog').enabled && !cfg.bog.publicKey ? ['BOG_CALLBACK_PUBLIC_KEY не задан: подпись callback не проверяется (статус всё равно перепроверяется через API банка)'] : [])] },
       { name: 'stripe', label: 'Stripe', ready: payments.get('stripe').enabled, mode: st.keyLooksValid ? (/_live_/.test(st.secretKey) ? 'live' : 'test') : null,
         missing: [...(st.keyLooksValid ? [] : [st.secretKey ? 'STRIPE_SECRET_KEY (нужен секретный ключ sk_live_… или sk_test_…, а не публичный pk_…)' : 'STRIPE_SECRET_KEY']), ...urlMissing],
         webhookUrl: url ? `${url}/api/v1/webhooks/stripe` : null, webhookWhere: 'Stripe Dashboard → Developers → Webhooks → Add endpoint; события: checkout.session.completed, checkout.session.async_payment_succeeded, checkout.session.async_payment_failed, checkout.session.expired',
-        warnings: st.keyLooksValid && !st.webhookSecret ? ['STRIPE_WEBHOOK_SECRET не задан: оплата подтвердится при возврате покупателя на сайт или в течение 5 минут'] : [] }
+        warnings: [...common('STRIPE'), ...(st.keyLooksValid && !st.webhookSecret ? ['STRIPE_WEBHOOK_SECRET не задан: оплата подтвердится при возврате покупателя на сайт или в течение 5 минут'] : []),
+          ...(st.webhookSecret && st.webhookSecretLooksValid === false ? ['STRIPE_WEBHOOK_SECRET должен начинаться с whsec_ (это секрет подписи из Developers → Webhooks, а не ключ API): сейчас все webhook Stripe будут отклонены, оплата подтвердится только сверкой'] : [])] }
     ];
   }
 
@@ -480,12 +512,14 @@ function makeService({ db, cfg, payments, telegram, live = null }) {
     notified(id, by) { return adminShape(markNotified(id, by || 'admin')); },
     markPaid(id) {
       const o = findOrder(id);
-      if (o.provider || !OFFLINE_METHODS.includes(o.method)) throw new HttpError(409, 'not_offline', 'Online payments are confirmed by the bank only');
+      if (o.provider || !isOfflineMethod(o.method)) throw new HttpError(409, 'not_offline', 'Online payments are confirmed by the bank only');
       const now = nowIso();
       if (!q.markPaidOffline.run(now, now, o.id).changes) throw new HttpError(409, 'already_paid');
       addEvent(o.id, 'paid', { provider: 'offline' });
       return adminShape(q.orderById.get(o.id));
     },
+    bankTransfer: () => bank.get(),
+    saveBankTransfer: body => bank.save(body),
     paymentsStatus: () => ({ baseUrl: cfg.publicBaseUrl || null, siteUrl: cfg.siteUrl || null, gateways: gatewayInfo() }),
     async checkPayment(name) {
       const p = payments.get(String(name));

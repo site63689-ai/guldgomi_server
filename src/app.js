@@ -176,6 +176,9 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
   app.post('/api/v1/staff/orders/:id/notified', adminAuth, requireStaff, json, (req, res) => {
     res.json(service.staff.notified(req.params.id, req.body && req.body.by));
   });
+  // Оплата банковским переводом: реквизиты и флажок хранятся в базе сервера
+  app.get('/api/v1/admin/bank-transfer', adminAuth, requireAdmin, (req, res) => res.json(service.admin.bankTransfer()));
+  app.post('/api/v1/admin/bank-transfer', adminAuth, requireAdmin, json, (req, res) => res.json(service.admin.saveBankTransfer(req.body)));
   // Платёжные шлюзы: какие ключи введены, адреса webhook, проверка ключей
   app.get('/api/v1/admin/payments', adminAuth, requireAdmin, (req, res) => res.json(service.admin.paymentsStatus()));
   app.post('/api/v1/admin/payments/:name/check', adminAuth, requireAdmin, wrap(async (req, res) => res.json(await service.admin.checkPayment(req.params.name))));
