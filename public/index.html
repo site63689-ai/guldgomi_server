@@ -1022,7 +1022,14 @@
             let base = JSON.parse(JSON.stringify(EMBEDDED_DEFAULT_STATE));
             try {
                 const raw = localStorage.getItem(STATE_VERSION_KEY);
-                if (raw) { const p = JSON.parse(raw); if (p && p.products) base = p; }
+                if (raw) {
+                    const p = JSON.parse(raw);
+                    if (p && p.localOnly) {
+                        // Новый формат: в браузере хранится только то, что принадлежит устройству (админы и PIN-коды, журнал, Telegram, чаты)
+                        ['admins', 'securityLogs', 'loginAttempts', 'chatSessions', 'messages'].forEach(k => { if (p[k] !== undefined) base[k] = p[k]; });
+                        base.settings = Object.assign({}, base.settings, p.settings || {});
+                    } else if (p && p.products) base = p;
+                }
             } catch (e) {}
             const orders = readJSON(ORDERS_KEY, null);
             if (Array.isArray(orders)) base.customerOrders = orders;
@@ -1030,6 +1037,37 @@
         }
 
         let state = loadInitialState();
+
+        /* ---------- центральная база: каталог, цены, наличие, настройки, обложка и отзывы — только с сервера ---------- */
+        // Ключи настроек, которые общие для всех покупателей (хранятся на сервере). Остальные (Telegram, IBAN из «Настроек») — только на этом устройстве
+        const PUBLIC_SETTING_KEYS = ['siteName', 'logo', 'phone', 'email', 'showDelivery', 'showPayCard', 'showPayCourier', 'showPayCash', 'gateway', 'payGateways', 'bannerDesc', 'delZone', 'delPrice'];
+        let SERVER_MODE = false, stateVersion = 0, serverContent = null;
+        const cloneJ = x => JSON.parse(JSON.stringify(x == null ? null : x));
+        function extractContent(st) {
+            const settings = {};
+            PUBLIC_SETTING_KEYS.forEach(k => { if (st.settings && st.settings[k] !== undefined) settings[k] = st.settings[k]; });
+            return cloneJ({ products: st.products || [], story: st.story || {}, reviews: st.reviews || [], settings });
+        }
+        // Применяет содержимое из центральной базы поверх локальных данных устройства
+        function applyServerContent(content, v) {
+            if (!content) return;
+            if (content.products) state.products = cloneJ(content.products);
+            if (content.reviews) state.reviews = cloneJ(content.reviews);
+            if (content.story) state.story = cloneJ(content.story);
+            if (content.settings) {
+                const local = {};
+                Object.keys(state.settings || {}).forEach(k => { if (!PUBLIC_SETTING_KEYS.includes(k)) local[k] = state.settings[k]; });
+                state.settings = Object.assign(local, cloneJ(content.settings));
+            }
+            state = normalizeState(state);
+            if (typeof v === 'number') stateVersion = v;
+            serverContent = extractContent(state);
+        }
+        // Сервер вставляет актуальное содержимое прямо в страницу — витрина сразу показывает текущие цены и наличие
+        if (window.__SERVER_STATE__ && window.__SERVER_STATE__.content) {
+            SERVER_MODE = true;
+            applyServerContent(window.__SERVER_STATE__.content, window.__SERVER_STATE__.v);
+        }
         let cart = readJSON(CART_KEY, []);
         if (!Array.isArray(cart)) cart = [];
         let currentLang = localStorage.getItem(LANG_KEY) || 'ru';
@@ -1121,7 +1159,14 @@
                     .eq('id', CLOUD_STATE_ID)
                     .maybeSingle();
 
-                if (!stateErr && stateRow && stateRow.payload && typeof stateRow.payload === 'object') {
+                if (SERVER_MODE && !stateErr && stateRow && stateRow.payload && typeof stateRow.payload === 'object') {
+                    // Из облака берём только переписку чатов: каталог, цены и настройки — только из центральной базы сервера
+                    const p = stateRow.payload;
+                    if (Array.isArray(p.chatSessions)) state.chatSessions = p.chatSessions;
+                    if (Array.isArray(p.messages)) state.messages = p.messages;
+                    state = normalizeState(state);
+                    persist();
+                } else if (!stateErr && stateRow && stateRow.payload && typeof stateRow.payload === 'object') {
                     const localOrders = Array.isArray(state.customerOrders) ? state.customerOrders : [];
                     const localAttempts = state.loginAttempts || { count: 0, lockoutUntil: 0 };
                     const localTg = {
@@ -1761,6 +1806,19 @@
             adminCardHint: 'Bank transfer in the cart uses the details from the “Payment & API” tab (stored on the server).' });
         Object.assign(TRANSLATIONS.ka, { phoneOptManual: '✏️ სხვა კოდი', labelToggleShowPayTransfer: '🏦 საბანკო გადარიცხვით გადახდის დაშვება', labelBtIban: 'IBAN / საბანკო ანგარიში', labelBtRecipient: 'მიმღები', labelBtBank: 'მიმღების ბანკი', labelBtCard: 'ბარათის ნომერი გადარიცხვისთვის (არასავალდებულო)', labelBtNote: 'კომენტარი მყიდველისთვის (არასავალდებულო)',
             adminCardHint: 'კალათაში გადარიცხვისთვის გამოიყენება რეკვიზიტები „გადახდა და API“ ჩანართიდან (ინახება სერვერზე).' });
+
+        Object.assign(MSG.ru, {
+            pubSaved: 'Сохранено в общей базе — все покупатели уже видят изменения ✅', pubFailed: 'Изменения НЕ сохранены — на экране снова данные из общей базы.',
+            pubCancelled: 'Ввод токена отменён.', pubOffline: 'Нет связи с сервером магазина.', pubForbidden: 'Недостаточно прав для этого раздела.',
+            pubAdminTitle: 'Подтвердите ADMIN_TOKEN', pubAdminHint: 'Каталог, цены и настройки хранятся в общей базе сервера и сразу видны всем покупателям. Для записи нужен ADMIN_TOKEN (он же откроет защищённые вкладки до выхода).',
+            pubStaffTitle: 'Подтвердите пароль сотрудника', pubStaffHint: 'Товары и отзывы хранятся в общей базе сервера и сразу видны всем покупателям. Для записи нужен пароль сотрудника (STAFF_TOKEN).'
+        });
+        Object.assign(MSG.en, {
+            pubSaved: 'Saved to the shared database — all customers already see the change ✅', pubFailed: 'Changes were NOT saved — the screen shows the shared data again.',
+            pubCancelled: 'Token entry cancelled.', pubOffline: 'No connection to the shop server.', pubForbidden: 'Not enough rights for this section.',
+            pubAdminTitle: 'Confirm ADMIN_TOKEN', pubAdminHint: 'The catalog, prices and settings are stored in the shared server database and are visible to all customers at once. Writing requires ADMIN_TOKEN (it also opens the protected tabs until you log out).',
+            pubStaffTitle: 'Confirm the staff password', pubStaffHint: 'Products and reviews are stored in the shared server database and are visible to all customers at once. Writing requires the staff password (STAFF_TOKEN).'
+        });
 
         const PLACEHOLDERS = {
             customerChatInput: 'phChat',
@@ -2777,9 +2835,15 @@
         function persist() {
             try {
                 pruneExpiredChatSessions(state);
-                const rest = Object.assign({}, state);
+                let rest = Object.assign({}, state);
                 const orders = rest.customerOrders || [];
                 delete rest.customerOrders;
+                if (SERVER_MODE) {
+                    // Каталог, цены и настройки витрины не кэшируются на устройстве — они всегда берутся из центральной базы
+                    const localSettings = {};
+                    Object.keys(state.settings || {}).forEach(k => { if (!PUBLIC_SETTING_KEYS.includes(k)) localSettings[k] = state.settings[k]; });
+                    rest = { localOnly: true, admins: state.admins, securityLogs: state.securityLogs, loginAttempts: state.loginAttempts, chatSessions: state.chatSessions, messages: state.messages, settings: localSettings };
+                }
                 localStorage.setItem(STATE_VERSION_KEY, JSON.stringify(rest));
                 localStorage.setItem(ORDERS_KEY, JSON.stringify(orders));
                 return true;
@@ -2791,6 +2855,192 @@
             if (loggedInAdminRole) renderAdmin();
             syncStateToCloud();
             try { srvAutoSync(); } catch (e) { /* сервер не подключён */ }
+            queuePublish();
+        }
+
+        /* ---------- публикация изменений в центральную базу ---------- */
+        // Разница между тем, что сейчас на экране, и последним содержимым с сервера — только изменённые товары/отзывы/поля
+        function diffContent(base, cur) {
+            const ops = {};
+            const byKey = arr => new Map((arr || []).map(x => [String(x.id), x]));
+            ['products', 'reviews'].forEach(sec => {
+                const b = byKey(base[sec]), c = byKey(cur[sec]);
+                const create = [], upsert = [], del = [];
+                c.forEach((item, id) => { const bi = b.get(id); if (!bi) create.push(item); else if (JSON.stringify(bi) !== JSON.stringify(item)) upsert.push(item); });
+                b.forEach((item, id) => { if (!c.has(id)) del.push(item.id); });
+                if (create.length || upsert.length || del.length) ops[sec] = { create, upsert, delete: del };
+            });
+            const set = {};
+            PUBLIC_SETTING_KEYS.forEach(k => { if (JSON.stringify(base.settings[k]) !== JSON.stringify(cur.settings[k])) set[k] = cur.settings[k] === undefined ? null : cur.settings[k]; });
+            if (Object.keys(set).length) ops.settings = { set };
+            const st = {};
+            ['title', 'subtitle', 'bgs'].forEach(k => { if (JSON.stringify((base.story || {})[k]) !== JSON.stringify((cur.story || {})[k])) st[k] = cur.story[k]; });
+            if (Object.keys(st).length) ops.story = { set: st };
+            return ops;
+        }
+        function revertToServer() {
+            if (!serverContent) return;
+            applyServerContent(cloneJ(serverContent));
+            persist(); renderPublic();
+            if (loggedInAdminRole) { renderAdmin(); fillAdminForms(); }
+        }
+        // Окно ввода токена (ADMIN_TOKEN или STAFF_TOKEN). Значение живёт только в памяти этой вкладки
+        function askSecretDialog(title, hint, placeholder) {
+            return new Promise(resolve => {
+                const ov = document.createElement('div');
+                ov.className = 'pn-overlay';
+                ov.innerHTML = '<div class="pn-dialog" role="dialog" aria-modal="true"><h4>🔐 ' + esc(title) + '</h4><p class="srv-note">' + esc(hint) + '</p>' +
+                    '<input type="password" autocomplete="off" spellcheck="false" placeholder="' + esc(placeholder) + '">' +
+                    '<div class="pn-actions"><button type="button" class="btn btn-outline btn-sm" data-x="cancel">' + esc(msg('pnCancel')) + '</button><button type="button" class="btn btn-sm" data-x="ok">' + esc(msg('pnOk')) + '</button></div></div>';
+                document.body.appendChild(ov);
+                const inp = ov.querySelector('input');
+                inp.focus();
+                const done = v => { inp.value = ''; ov.remove(); document.removeEventListener('keydown', onKey, true); resolve(v); };
+                const onKey = e => { if (e.key === 'Escape') { e.preventDefault(); done(null); } else if (e.key === 'Enter' && e.target === inp && inp.value.trim()) { e.preventDefault(); done(inp.value.trim()); } };
+                ov.addEventListener('click', e => {
+                    const x = e.target.getAttribute && e.target.getAttribute('data-x');
+                    if (x === 'ok' && inp.value.trim()) done(inp.value.trim()); else if (x === 'cancel' || e.target === ov) done(null);
+                });
+                document.addEventListener('keydown', onKey, true);
+            });
+        }
+        async function sendOps(ops) {
+            const staffSectionsOnly = Object.keys(ops).every(k => k === 'products' || k === 'reviews');
+            const body = { ops, by: loggedInAdminName || '' };
+            if (isMainAdmin()) {
+                // главный/старший: тот же ADMIN_TOKEN, что открывает защищённые вкладки (один ввод на сессию)
+                if (!isPanel() && !(srvToken && srvVerified)) {
+                    const t = await askSecretDialog(msg('pubAdminTitle'), msg('pubAdminHint'), 'ADMIN_TOKEN');
+                    if (!t) return null;
+                    await srvConnect(t);
+                    if (!(srvToken && srvVerified)) return null;
+                }
+                return withMaster(() => srvAdmin('POST', '/state/ops', body));
+            }
+            if (!staffSectionsOnly) return { ok: false, status: 403, data: { error: 'section_forbidden' } };
+            if (!staffToken) {
+                const t = await askSecretDialog(msg('pubStaffTitle'), msg('pubStaffHint'), 'STAFF_TOKEN');
+                if (!t) return null;
+                staffToken = t; staffError = '';
+                await refreshStaffOrders();
+                if (!staffToken) { alert(staffError || msg('staffBad')); return null; }
+            }
+            const r = await staffFetch('POST', '/state/ops', body);
+            if (r.status === 401) { staffToken = ''; renderStaffOrders(); }
+            return r;
+        }
+        async function publishContent() {
+            if (!SERVER_MODE || !serverContent) return;
+            const ops = diffContent(serverContent, extractContent(state));
+            if (!Object.keys(ops).length) return;
+            // посетитель не может менять общий каталог — локальные правки (например, из консоли) откатываются
+            if (!loggedInAdminRole) { revertToServer(); return; }
+            let r = null;
+            try { r = await sendOps(ops); } catch (e) { r = { ok: false, status: 0 }; }
+            if (r && r.ok && r.data && r.data.content) {
+                applyServerContent(r.data.content, r.data.v);
+                persist(); renderPublic(); renderAdmin();
+                toast(msg('pubSaved'));
+                return;
+            }
+            const code = r && r.data && r.data.error;
+            const reason = !r ? msg('pubCancelled') : r.status === 0 ? msg('pubOffline') : (code === 'section_forbidden' || r.status === 403) ? msg('pubForbidden')
+                : r.status === 401 ? msg('srvBadToken') : (r.data && r.data.message) || msg('serverErr');
+            revertToServer();
+            alert(msg('pubFailed') + '\n' + reason);
+        }
+        // Публикации выполняются строго по очереди: каждая считает разницу от свежего содержимого сервера
+        let publishChain = Promise.resolve();
+        function queuePublish() {
+            if (!SERVER_MODE) return;
+            publishChain = publishChain.then(publishContent).catch(e => console.error('publish', e));
+        }
+
+        /* ---------- мгновенные обновления у всех открытых вкладок ---------- */
+        let liveSource = null, livePollTimer = null;
+        async function pullState(sections) {
+            await publishChain; // сначала дожидаемся своих публикаций, чтобы не потерять правку админа
+            try {
+                const q = sections && sections.length ? '?sections=' + encodeURIComponent(sections.join(',')) : '';
+                const r = await srvFetch('/api/v1/state' + q, null, 20000);
+                if (!r.ok || !r.data || !r.data.content || r.data.v < stateVersion) return;
+                const methodsBefore = methodsSignature();
+                const typing = document.activeElement && /input|textarea|select/i.test(document.activeElement.tagName) && document.activeElement.closest && document.activeElement.closest('#adminDashboard');
+                applyServerContent(r.data.content, r.data.v);
+                persist();
+                renderPublic();
+                if (loggedInAdminRole) {
+                    renderAdmin();
+                    // поля форм обновляем, только если админ сейчас ничего не вводит (иначе его ввод затёрся бы)
+                    if (!typing && (!sections || sections.some(x => x === 'settings' || x === 'story'))) fillAdminForms();
+                }
+                if (byId('cartModal').style.display === 'flex' && methodsSignature() !== methodsBefore) setupPaymentMethods();
+            } catch (e) { /* сеть недоступна — подтянем при следующем событии */ }
+        }
+        const ownHash = new Map();
+        async function orderHashOf(id) {
+            if (ownHash.has(id)) return ownHash.get(id);
+            if (!(window.crypto && crypto.subtle && window.TextEncoder)) return null;
+            const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(id)));
+            const h = Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+            ownHash.set(id, h);
+            return h;
+        }
+        async function refreshOneOrder(ord) {
+            try {
+                const r = await srvFetch('/api/v1/orders/status', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ orderId: ord.id, phone: ord.phone }) }, 10000);
+                if (r.ok) { applyServerStatus(ord, r.data); persist(); renderCustomerOrders(); }
+            } catch (e) {}
+        }
+        let adminOrdersTimer = null;
+        function adminOrdersSoon() {
+            clearTimeout(adminOrdersTimer);
+            adminOrdersTimer = setTimeout(() => {
+                const busy = el => document.activeElement && document.activeElement.closest && document.activeElement.closest(el) && /input|select|textarea/i.test(document.activeElement.tagName);
+                const ordTab = byId('ordersAdminTab');
+                if (!isPanel() && srvToken && gateOpen() && ordTab && ordTab.classList.contains('active') && !busy('#ordersAdminBody')) {
+                    srvAdmin('GET', '/orders').then(r => { if (r.ok && Array.isArray(r.data)) { srvOrders = r.data; renderOrdersAdmin(); } }).catch(() => {});
+                }
+                const stTab = byId('staffOrdersTab');
+                if (staffToken && stTab && stTab.classList.contains('active') && !busy('#staffOrdersBody')) refreshStaffOrders();
+            }, 300);
+        }
+        async function onOrderEvent(d) {
+            if (loggedInAdminRole) adminOrdersSoon();
+            const own = (state.customerOrders || []).filter(o => o.server);
+            for (const o of own) {
+                const h = await orderHashOf(o.id);
+                if (h === null) { refreshServerOrders(); return; } // старый браузер без WebCrypto — обновим свои заказы целиком
+                if (h === d.h) { refreshOneOrder(o); return; }
+            }
+        }
+        function startLiveSync() {
+            if (!SERVER_MODE || !serverBase() || liveSource) return;
+            const onState = d => { if (d.v > stateVersion) pullState(d.v === stateVersion + 1 ? d.sections : null); };
+            const catchUp = () => { refreshServerOrders(); if (loggedInAdminRole) adminOrdersSoon(); };
+            if (typeof EventSource === 'function') {
+                liveSource = new EventSource(serverBase() + '/api/v1/events');
+                liveSource.addEventListener('hello', e => { try { const d = JSON.parse(e.data); if (d.v !== stateVersion) pullState(null); } catch (x) {} catchUp(); });
+                liveSource.addEventListener('state', e => { try { onState(JSON.parse(e.data)); } catch (x) {} });
+                liveSource.addEventListener('order', e => { try { onOrderEvent(JSON.parse(e.data)); } catch (x) {} });
+                liveSource.addEventListener('config', () => {
+                    const before = methodsSignature();
+                    loadServerConfig(true).then(() => { if (byId('cartModal').style.display === 'flex' && methodsSignature() !== before) setupPaymentMethods(); });
+                });
+                // EventSource сам переподключается; после обрыва сервер пришлёт hello, и вкладка догонит пропущенное
+            }
+            // Страховка (старые браузеры, прокси, «уснувшая» вкладка): сверка версии раз в 60 секунд и при возвращении на вкладку
+            const check = () => srvFetch('/api/v1/state/version', null, 8000).then(r => { if (r.ok && r.data && r.data.v !== stateVersion) pullState(null); }).catch(() => {});
+            livePollTimer = setInterval(() => { if (!document.hidden) check(); }, typeof EventSource === 'function' ? 60000 : 15000);
+            document.addEventListener('visibilitychange', () => { if (!document.hidden) { check(); catchUp(); } });
+        }
+        // Сайт открыт не с адреса сервера (другой хостинг): пробуем получить содержимое из центральной базы по сети
+        async function bootstrapServerState() {
+            if (SERVER_MODE || !serverBase()) return;
+            try {
+                const r = await srvFetch('/api/v1/state', null, 10000);
+                if (r.ok && r.data && r.data.content) { SERVER_MODE = true; applyServerContent(r.data.content, r.data.v); persist(); renderPublic(); }
+            } catch (e) { /* сервер недоступен: остаётся прежний режим (облако и кэш устройства) */ }
         }
 
         /* ---------- навигация ---------- */
@@ -4058,6 +4308,12 @@
                 return phoneMatch || o.id.toLowerCase() === raw.replace(/\s+/g, '').toLowerCase();
             });
             if (!ok) { alert(msg('reviewNotBuyer')); return; }
+            if (SERVER_MODE) {
+                srvFetch('/api/v1/state/reviews', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ author, rating, text, orderRef: raw }) }, 10000)
+                    .then(r => { if (r.ok) { alert(msg('reviewSent')); byId('reviewForm').reset(); } else alert(r.status === 429 ? msg('tryLater') : msg('serverErr')); })
+                    .catch(() => alert(msg('serverErr')));
+                return;
+            }
             state.reviews.push({ id: Date.now(), author, rating, text, approved: false, verified: true });
             logSecurityEvent('REVIEW', 'Отзыв от ' + author + ' (' + rating + '⭐): "' + text + '"');
             sendTelegramMessage('⭐ Новый отзыв (на модерации): ' + tgEsc(author) + ' (' + rating + '⭐)');
@@ -4094,6 +4350,7 @@
                 const el = clone.querySelector('#' + id); if (el) el.innerHTML = '';
             });
             clone.querySelectorAll('.token-gate').forEach(g => g.remove());
+            const ssc = clone.querySelector('#serverStateScript'); if (ssc) ssc.remove();
             clone.querySelectorAll('.gate-locked').forEach(sec => sec.classList.remove('gate-locked'));
             ['settingTgToken', 'settingTgChatId'].forEach(id => { const el = clone.querySelector('#' + id); if (el) el.removeAttribute('value'); });
             clone.querySelectorAll('.view').forEach(v => { v.style.display = 'none'; });
@@ -4157,7 +4414,10 @@
         switchView('shop');
         hydrateFromCloud();
         // Сервер магазина: какие способы оплаты подключены; возврат покупателя со страницы банка
-        setTimeout(() => { loadServerConfig(true).then(() => handlePaymentReturn()); }, 0);
+        setTimeout(() => {
+            loadServerConfig(true).then(() => handlePaymentReturn());
+            bootstrapServerState().then(startLiveSync);
+        }, 0);
     
         /* ================= ИИ-ассистент: виджет ================= */
         // Адрес вашего сервера (HTTPS, без слэша в конце), например 'https://guldgomi-server.onrender.com'.

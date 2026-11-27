@@ -2,10 +2,11 @@
 const express = require('express');
 const { HttpError, rateLimit, safeEqual } = require('./util');
 const { registerPanelRoutes } = require('./panel-routes');
+const { injectServerState } = require('./site');
 
-const PUBLIC_PATHS = new Set(['/api/v1/admin/mode', '/api/v1/assistant', '/api/v1/assistant/health', '/api/assistant/health', '/api/v1/config', '/health']);
+const PUBLIC_PATHS = new Set(['/api/v1/events', '/api/v1/state', '/api/v1/state/version', '/api/v1/admin/mode', '/api/v1/assistant', '/api/v1/assistant/health', '/api/assistant/health', '/api/v1/config', '/health']);
 
-function createApp({ cfg, service, assistant = null, getAssistant = null, panel = null, siteHtml = null, liveStats = null }) {
+function createApp({ cfg, service, assistant = null, getAssistant = null, panel = null, siteHtml = null, liveStats = null, content = null, hub = null }) {
   // В режиме «панель» ассистент может появиться или смениться без перезапуска, поэтому берём его в момент запроса
   const A = () => (getAssistant ? getAssistant() : assistant);
   const app = express();
@@ -50,6 +51,26 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
   app.get('/api/v1/config', limitLoose, (req, res) => res.json({ ...service.publicMethods(), assistant: !!A() }));
   app.get('/api/v1/products', limitLoose, (req, res) => res.json(service.listProducts()));
   app.get('/api/v1/reviews', limitLoose, (req, res) => res.json(service.approvedReviews()));
+
+  // ---------- Центральное содержимое сайта и мгновенные обновления ----------
+  if (hub) app.get('/api/v1/events', limitLoose, (req, res) => hub.handler(req, res));
+  if (content) {
+    app.get('/api/v1/state/version', limitLoose, (req, res) => res.json({ v: content.version() }));
+    app.get('/api/v1/state', limitLoose, (req, res) => {
+      const sections = String((req.query && req.query.sections) || '').split(',').map(s => s.trim()).filter(Boolean);
+      const st = content.get(sections);
+      if (!st.content) return res.status(404).json({ error: 'not_found' });
+      res.json(st);
+    });
+    // Отзыв покупателя: сразу в общую базу (виден на сайте после одобрения администратором)
+    app.post('/api/v1/state/reviews', limitStrict, json, (req, res) => {
+      const b = req.body && typeof req.body === 'object' ? req.body : {};
+      const orderId = service.buyerMatch ? service.buyerMatch(b.orderRef) : null;
+      const r = content.addReview({ author: b.author, rating: b.rating, text: b.text, verified: !!orderId });
+      if (service.notifyReview) service.notifyReview({ author: r.author, rating: r.rating, text: r.text, order_id: orderId });
+      res.status(201).json({ ok: true, id: r.id, status: 'pending_moderation' });
+    });
+  }
 
   // Антиспам заказов: с одного IP не чаще раза в minIntervalSec и не больше maxPer10Min за 10 минут.
   // Попытка засчитывается только при успешно созданном заказе (ошибки ввода не мешают исправить и отправить снова)
@@ -172,13 +193,24 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
     if (!m || !list.some(t => safeEqual(m[1], t))) return res.status(401).json({ error: 'unauthorized' });
     next();
   }
+  // Изменения содержимого сайта: главный админ — всё; сотрудник — только товары и отзывы (как в его вкладках)
+  const jsonBig = express.json({ limit: '15mb' });
+  const byOf = req => (req.body && typeof req.body.by === 'string' ? req.body.by : '');
+  if (content) {
+    app.post('/api/v1/admin/state/ops', adminAuth, requireAdmin, jsonBig, (req, res) => res.json(content.applyOps(req.body && req.body.ops, 'admin', byOf(req))));
+    app.post('/api/v1/staff/state/ops', adminAuth, requireStaff, jsonBig, (req, res) => res.json(content.applyOps(req.body && req.body.ops, 'staff', byOf(req))));
+  }
   app.get('/api/v1/staff/orders', adminAuth, requireStaff, (req, res) => res.json(service.staff.orders()));
   app.post('/api/v1/staff/orders/:id/notified', adminAuth, requireStaff, json, (req, res) => {
     res.json(service.staff.notified(req.params.id, req.body && req.body.by));
   });
   // Оплата банковским переводом: реквизиты и флажок хранятся в базе сервера
   app.get('/api/v1/admin/bank-transfer', adminAuth, requireAdmin, (req, res) => res.json(service.admin.bankTransfer()));
-  app.post('/api/v1/admin/bank-transfer', adminAuth, requireAdmin, json, (req, res) => res.json(service.admin.saveBankTransfer(req.body)));
+  app.post('/api/v1/admin/bank-transfer', adminAuth, requireAdmin, json, (req, res) => {
+    const out = service.admin.saveBankTransfer(req.body);
+    if (hub) hub.configChanged(); // корзины у всех покупателей сразу покажут/скроют перевод
+    res.json(out);
+  });
   // Платёжные шлюзы: какие ключи введены, адреса webhook, проверка ключей
   app.get('/api/v1/admin/payments', adminAuth, requireAdmin, (req, res) => res.json(service.admin.paymentsStatus()));
   app.post('/api/v1/admin/payments/:name/check', adminAuth, requireAdmin, wrap(async (req, res) => res.json(await service.admin.checkPayment(req.params.name))));
@@ -191,7 +223,15 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
 
   // Сам сайт (только эти два адреса — других файлов сервер не раздаёт)
   if (siteHtml) {
-    const serveSite = (req, res) => { res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }); res.send(siteHtml); };
+    // Страница собирается с актуальным содержимым из центральной базы (пересборка только при новой версии)
+    const page = { v: -1, html: siteHtml };
+    const currentPage = () => {
+      if (!content) return siteHtml;
+      const v = content.version();
+      if (v !== page.v) { page.html = injectServerState(siteHtml, content.get()); page.v = v; }
+      return page.html;
+    };
+    const serveSite = (req, res) => { res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); res.send(currentPage()); };
     app.get('/', serveSite);
     app.get('/index.html', serveSite);
   }

@@ -36,7 +36,7 @@ const MAX_QTY = 50;
 const MAX_LINES = 30;
 const MAX_TOTAL_TETRI = 10000000; // 100 000 ₾ — защита от ошибочных или подставных заказов
 
-function makeService({ db, cfg, payments, telegram, live = null }) {
+function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = null }) {
   const bank = makeBankTransfer(db);
   // Уведомление в Telegram, если такой метод есть (в тестах и старых версиях его может не быть)
   const tg = (name, ...args) => {
@@ -97,7 +97,11 @@ function makeService({ db, cfg, payments, telegram, live = null }) {
     return { online: payments.enabledNames(), offline: bank.available() ? [...OFFLINE_METHODS, TRANSFER] : OFFLINE_METHODS };
   }
 
-  const addEvent = (orderId, kind, detail) => q.insertOrderEvent.run(orderId, nowIso(), kind, detail == null ? null : JSON.stringify(detail));
+  // Каждое изменение заказа записывается в историю и сразу сообщается открытым вкладкам (покупателю и админам)
+  const addEvent = (orderId, kind, detail) => {
+    q.insertOrderEvent.run(orderId, nowIso(), kind, detail == null ? null : JSON.stringify(detail));
+    if (typeof onOrderEvent === 'function') { try { onOrderEvent(orderId, kind); } catch (e) { /* рассылка необязательна */ } }
+  };
 
   /**
    * Одно понятное покупателю состояние: сначала проблемы с оплатой, потом отмена, потом этап выполнения.
@@ -394,6 +398,15 @@ function makeService({ db, cfg, payments, telegram, live = null }) {
     return { id: Number(r.lastInsertRowid), status: 'pending_moderation' };
   }
 
+  // Отзыв в общую базу сайта: есть ли заказ с таким номером или телефоном (как в createReview)
+  function buyerMatch(ref) {
+    const r = clean(ref, 40);
+    const rd = digits(r);
+    const m = q.orderByPhone.all().find(o => o.id.toLowerCase() === r.replace(/\s+/g, '').toLowerCase() || (rd.length >= 7 && digits(o.phone).length >= 7 && (digits(o.phone).endsWith(rd) || rd.endsWith(digits(o.phone)))));
+    return m ? m.id : null;
+  }
+  const notifyReview = r => tg('review', r);
+
   // ---------- Чат ----------
   function createChatMessage(body) {
     const b = body && typeof body === 'object' ? body : {};
@@ -545,7 +558,7 @@ function makeService({ db, cfg, payments, telegram, live = null }) {
     notified: (id, by) => staffShape(markNotified(id, by || 'staff'))
   };
 
-  return { listProducts, publicMethods, createOrder, publicOrderStatus, refreshOrderStatus, customerReceived, customerCancel, staff, handleWebhook, reconcilePending, createReview, createChatMessage, approvedReviews: () => q.approvedReviews.all(), admin };
+  return { buyerMatch, notifyReview, listProducts, publicMethods, createOrder, publicOrderStatus, refreshOrderStatus, customerReceived, customerCancel, staff, handleWebhook, reconcilePending, createReview, createChatMessage, approvedReviews: () => q.approvedReviews.all(), admin };
 }
 
 module.exports = { makeService, isValidPhone };

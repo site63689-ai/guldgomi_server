@@ -18,6 +18,9 @@ const { makeRuntime } = require('./runtime');
 const { injectApiUrl } = require('./site');
 const { makeLiveKnowledge, readSupabaseFromHtml } = require('./live-knowledge');
 const { setKnowledgeProvider } = require('./assistant');
+const { makeContentStore } = require('./content-store');
+const { makeHub } = require('./live-hub');
+const { buildKnowledge } = require('./knowledge');
 
 // Случайная ошибка в одном запросе не должна ронять весь сервер
 process.on('unhandledRejection', e => console.error('[unhandledRejection]', e && e.stack || e));
@@ -55,7 +58,29 @@ const live = liveCfg.disabled ? null : makeLiveKnowledge({
   url: liveCfg.url || fromHtml.url, key: liveCfg.key || fromHtml.key, ttlMs: liveCfg.ttlMs || 15000,
   staticMd: fs.existsSync(STATIC_MD_FILE) ? fs.readFileSync(STATIC_MD_FILE, 'utf8') : ''
 });
-if (live && live.enabled) setKnowledgeProvider(() => live.getKnowledge());
+// Центральное содержимое сайта (каталог, цены, наличие, настройки, отзывы) + мгновенная рассылка изменений
+let content = null;
+const hub = makeHub({ getVersion: () => (content ? content.version() : 0) });
+content = makeContentStore(db, { onChange: ev => hub.stateChanged(ev) });
+const STATIC_MD = fs.existsSync(STATIC_MD_FILE) ? fs.readFileSync(STATIC_MD_FILE, 'utf8') : '';
+// Первый запуск: заполняем из облака (там текущий каталог магазина), а пока облако не ответило — из index.html
+if (!content.version()) {
+  try { content.seed(require('../scripts/build-knowledge').loadState(SITE_FILE), 'seed:embedded'); } catch (e) { console.warn('Не удалось прочитать каталог из index.html:', e.message); }
+}
+(function seedFromCloud(attempt) {
+  if (!live || !live.enabled || !/^seed:embedded$/.test(String(content.source()))) return;
+  live.getState().then(st => {
+    if (st && Array.isArray(st.products) && st.products.length && content.seed(st, 'seed:cloud')) console.log('Каталог сайта перенесён из облака в базу сервера (' + st.products.length + ' товаров)');
+    else if (attempt < 20) setTimeout(() => seedFromCloud(attempt + 1), 30000).unref();
+  }).catch(() => { if (attempt < 20) setTimeout(() => seedFromCloud(attempt + 1), 30000).unref(); });
+})(0);
+// ИИ-помощник берёт базу знаний из центральной базы (мгновенно после любого изменения); облако — запасной вариант
+const kbCache = { v: -1, text: null };
+setKnowledgeProvider(async () => {
+  const v = content.version();
+  if (v) { if (kbCache.v !== v) { kbCache.text = buildKnowledge(content.get().content, STATIC_MD); kbCache.v = v; } return kbCache.text; }
+  return live && live.enabled ? live.getKnowledge() : null;
+});
 
 const runtime = makeRuntime({
   env: process.env, mode: MODE, store: panel && panel.store,
@@ -64,11 +89,11 @@ const runtime = makeRuntime({
 if (panel) panel.runtime = runtime;
 const cfg = runtime.cfg;
 const { payments, telegram } = runtime;
-const service = makeService({ db, cfg, payments, telegram, live: live && live.enabled ? live : null });
+const service = makeService({ db, cfg, payments, telegram, live: { getState: async () => (content.version() ? content.get(['products']).content : (live && live.enabled ? live.getState() : null)) }, onOrderEvent: id => hub.orderChanged(id) });
 // Сайт лежит в public/index.html. Адрес сервера подставляется в страницу автоматически (PUBLIC_BASE_URL или адрес страницы)
 let siteHtml = null;
 if (siteRaw) siteHtml = injectApiUrl(siteRaw, cfg.publicBaseUrl);
-const app = createApp({ cfg, service, getAssistant: runtime.getAssistant, panel, siteHtml, liveStats: live ? live.stats : null });
+const app = createApp({ cfg, service, getAssistant: runtime.getAssistant, panel, siteHtml, liveStats: live ? live.stats : null, content, hub });
 
 const server = app.listen(cfg.port, () => {
   console.log(`Guldgomi server запущен на порту ${cfg.port}`);
@@ -83,7 +108,7 @@ const server = app.listen(cfg.port, () => {
     if (left.length) console.warn(`⚠️ В Variables найдены ключи, которые в режиме панели игнорируются: ${left.join(', ')}. Перенесите их кнопкой «Импорт из Variables» в админке и удалите из Variables.`);
   }
   // Всё ниже необязательно — это не ошибки
-  console.log('Живые данные админки для ИИ-помощника:', live && live.enabled ? 'включены (обновление каждые ' + Math.round((liveCfg.ttlMs || 15000) / 1000) + ' с, без перезапуска)' : 'выключены — помощник использует knowledge_base.md');
+  console.log('Содержимое сайта: центральная база сервера (версия ' + content.version() + ', источник ' + content.source() + '); изменения рассылаются всем открытым вкладкам мгновенно (/api/v1/events)');
   console.log('Доступ сотрудников к уведомлениям (STAFF_TOKEN):', cfg.staffToken ? 'включён' : 'выключен');
   console.log('Онлайн-оплата (видна в корзине, если не выключена в админке):', payments.enabledNames().join(', ') || '— (ключи банков не введены)');
   const off = [];
@@ -101,6 +126,7 @@ timer.unref();
 
 function shutdown() {
   clearInterval(timer);
+  hub.close();
   server.close(() => { try { db.close(); } catch (e) { /* ignore */ } process.exit(0); });
   setTimeout(() => process.exit(0), 5000).unref();
 }
