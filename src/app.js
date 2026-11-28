@@ -6,7 +6,7 @@ const { injectServerState } = require('./site');
 
 const PUBLIC_PATHS = new Set(['/api/v1/events', '/api/v1/state', '/api/v1/state/version', '/api/v1/admin/mode', '/api/v1/assistant', '/api/v1/assistant/health', '/api/assistant/health', '/api/v1/config', '/health']);
 
-function createApp({ cfg, service, assistant = null, getAssistant = null, panel = null, siteHtml = null, liveStats = null, content = null, hub = null }) {
+function createApp({ cfg, service, assistant = null, getAssistant = null, panel = null, siteHtml = null, liveStats = null, content = null, hub = null, minimalErrorLog = false }) {
   // В режиме «панель» ассистент может появиться или смениться без перезапуска, поэтому берём его в момент запроса
   const A = () => (getAssistant ? getAssistant() : assistant);
   const app = express();
@@ -242,7 +242,9 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
   app.use((err, req, res, next) => {
     if (err instanceof HttpError) return res.status(err.status).json({ error: err.code, message: err.message });
     if (err && (err.type === 'entity.too.large' || err.type === 'entity.parse.failed')) return res.status(400).json({ error: 'bad_request' });
-    console.error('[error]', err);
+    // Демо: в журнал (он хранится на диске Railway) попадает только тип ошибки, без текста и данных запроса
+    if (minimalErrorLog) console.error('[error]', (err && (err.code || err.name)) || 'unknown');
+    else console.error('[error]', err);
     res.status(500).json({ error: 'server_error' });
   });
 

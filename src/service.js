@@ -8,6 +8,7 @@ const { HttpError, clean, digits, nowIso } = require('./util');
 const { analyzeMessage } = require('./analysis');
 const { upsertProducts } = require('./seed');
 const { makeBankTransfer } = require('./bank-transfer');
+const { cleanOrderSize } = require('./sizes');
 
 const LANGS = ['ru', 'ka', 'en'];
 const OFFLINE_METHODS = ['courier', 'cash'];
@@ -159,12 +160,16 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     if (!name || !address) throw new HttpError(400, 'missing_fields', 'Name and address are required');
     if (!isValidPhone(phone)) throw new HttpError(400, 'bad_phone', 'Invalid phone number');
     if (!Array.isArray(b.items) || !b.items.length || b.items.length > MAX_LINES) throw new HttpError(400, 'bad_items', 'Cart is empty or too large');
+    // Позиции объединяются по паре «товар + размер»: один товар разных размеров — отдельные строки заказа
     const merged = new Map();
     for (const it of b.items) {
       const id = Number(it && it.id);
       const qty = Number(it && it.qty);
-      if (!Number.isInteger(id) || !Number.isInteger(qty) || qty < 1 || qty > MAX_QTY) throw new HttpError(400, 'bad_items', 'Invalid item');
-      merged.set(id, Math.min((merged.get(id) || 0) + qty, MAX_QTY));
+      const size = cleanOrderSize(it && it.size);
+      if (!Number.isInteger(id) || !Number.isInteger(qty) || qty < 1 || qty > MAX_QTY || size === null) throw new HttpError(400, 'bad_items', 'Invalid item');
+      const key = id + '|' + size;
+      const prev = merged.get(key);
+      merged.set(key, { id, size, qty: Math.min((prev ? prev.qty : 0) + qty, MAX_QTY) });
     }
     const method = String(b.method || '').toLowerCase();
     if (![...OFFLINE_METHODS, TRANSFER, ...ONLINE_METHODS].includes(method)) throw new HttpError(400, 'bad_method', 'Unknown payment method');
@@ -191,14 +196,26 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     // Цены и названия — только из базы
     const items = [];
     let total = 0;
-    for (const [id, qty] of v.items) {
+    const lines = new Map();
+    for (const { id, qty, size: askedSize } of v.items.values()) {
       const p = q.product.get(id);
       if (!p) throw new HttpError(400, 'unknown_product', `Product ${id} is not available`);
       const lp = liveProducts && liveProducts.get(id);
       if (p.in_stock === 0 || (lp && lp.inStock === false)) throw new HttpError(409, 'out_of_stock', `Product ${id} is out of stock`);
-      items.push({ id: p.id, qty, priceTetri: p.price_tetri, name: { ru: p.name_ru, ka: p.name_ka, en: p.name_en } });
-      total += p.price_tetri * qty;
+      // Размер: у товара с размерной сеткой обязателен и должен быть среди отмеченных админом; у товара без сетки — не нужен
+      let size = askedSize;
+      if (lp) {
+        const hasGrid = lp.sizeType === 'clothing' || lp.sizeType === 'shoes';
+        if (hasGrid && !size) throw new HttpError(400, 'size_required', `Choose a size for product ${id}`);
+        if (hasGrid && !(Array.isArray(lp.sizes) && lp.sizes.includes(size))) throw new HttpError(409, 'size_unavailable', `Size ${size} of product ${id} is not available`);
+        if (!hasGrid) size = '';
+      }
+      const key = id + '|' + size;
+      const line = lines.get(key);
+      if (line) line.qty = Math.min(line.qty + qty, MAX_QTY);
+      else lines.set(key, { id: p.id, qty, priceTetri: p.price_tetri, name: { ru: p.name_ru, ka: p.name_ka, en: p.name_en }, ...(size ? { size } : {}) });
     }
+    for (const it of lines.values()) { items.push(it); total += it.priceTetri * it.qty; }
     if (!Number.isInteger(total) || total <= 0) throw new HttpError(400, 'bad_total', 'Order total must be positive');
     if (total > MAX_TOTAL_TETRI) throw new HttpError(400, 'bad_total', 'Order total is too large');
     // Сумма считается только на сервере по ценам из базы. Если в корзине покупатель видел другую — заказ не создаём,
@@ -439,7 +456,7 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
   // Короткая карточка для сотрудника (младший администратор): только то, что нужно, чтобы уведомить клиента
   function staffShape(o) {
     return { id: o.id, createdAt: o.created_at, name: o.customer_name, phone: o.phone, lang: o.lang, totalTetri: o.total_tetri, method: o.method,
-      display: displayStatus(o), items: JSON.parse(o.items_json).map(i => ({ name: i.name, qty: i.qty })), notifiedAt: o.notified_at || null, notifiedBy: o.notified_by || null };
+      display: displayStatus(o), items: JSON.parse(o.items_json).map(i => ({ name: i.name, qty: i.qty, ...(i.size ? { size: i.size } : {}) })), notifiedAt: o.notified_at || null, notifiedBy: o.notified_by || null };
   }
 
   function markNotified(id, by) {

@@ -5,7 +5,8 @@ const METHOD_LABEL = { bog: 'Bank of Georgia (онлайн)', tbc: 'TBC Bank (о
 const CAT_LABEL = { delivery: 'Доставка', payment: 'Оплата', problem: 'Проблема/Претензия', general: 'Общий вопрос' };
 
 function itemsText(order) {
-  return order.items.map(i => `• ${h(i.name.ru || i.name.en || i.name.ka || i.id)} × ${i.qty} — ${fmtMoney(i.priceTetri * i.qty)} ₾`).join('\n');
+  // размер — отдельно и заметно, чтобы сразу было видно, какой товар какого размера заказан
+  return order.items.map(i => `• ${h(i.name.ru || i.name.en || i.name.ka || i.id)}${i.size ? ` — <b>размер ${h(i.size)}</b>` : ''} × ${i.qty} — ${fmtMoney(i.priceTetri * i.qty)} ₾`).join('\n');
 }
 function orderBlock(order) {
   return `👤 ${h(order.customer_name)}\n📞 ${h(order.phone)}\n📍 ${h(order.address)}\n📦\n${itemsText(order)}\n💰 Итого: <b>${fmtMoney(order.total_tetri)} ₾</b>\n💳 ${h(METHOD_LABEL[order.method] || order.method)}`;

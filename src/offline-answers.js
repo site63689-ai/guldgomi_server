@@ -32,6 +32,7 @@ const T = {
   },
   products: { ru: 'Наши товары:', ka: 'ჩვენი პროდუქტები:', en: 'Our products:' },
   oos: { ru: 'нет в наличии', ka: 'არ არის მარაგში', en: 'out of stock' },
+  sizes: { ru: 'размеры', ka: 'ზომები', en: 'sizes' },
   returns: {
     ru: 'Отменить заказ можно в разделе «Мои заказы» кнопкой «Отменить заказ и запросить возврат», пока заказ не передан в доставку. Если заказ был оплачен, он получит статус «Отменён — ожидает возврата средств», и сотрудник магазина вернёт деньги в ближайшее время. Если заказ уже в пути или получен, либо нужен возврат товара, откройте вкладку «Поддержка» и нажмите «Позвать оператора».',
     ka: 'შეკვეთის გაუქმება შეიძლება განყოფილებაში „ჩემი შეკვეთები“ ღილაკით „შეკვეთის გაუქმება და თანხის დაბრუნება“, სანამ შეკვეთა მიწოდებას არ გადაეცემა. თუ შეკვეთა გადახდილია, ის მიიღებს სტატუსს „გაუქმებულია — ელოდება თანხის დაბრუნებას“ და მაღაზიის თანამშრომელი მალე დაგიბრუნებთ თანხას. თუ შეკვეთა უკვე გზაშია ან მიღებულია, ან საჭიროა პროდუქტის დაბრუნება, გახსენით ჩანართი „მხარდაჭერა“ და დააჭირეთ „ოპერატორის მოხმობას“.',
@@ -58,7 +59,7 @@ function langLine(block, heading, lang) {
   return m ? m[1].trim() : '';
 }
 
-function makeOfflineAnswers(kb, contacts = '') {
+function makeOfflineAnswers(kb, contacts = '', opts = {}) {
   const delivery = section(kb, 'Доставка');
   const products = [];
   const re = /^### (.+?) — ([\d.,]+) ₾\s*$([\s\S]*?)(?=^### |^## |(?![\s\S]))/gm;
@@ -66,7 +67,8 @@ function makeOfflineAnswers(kb, contacts = '') {
   while ((m = re.exec(kb))) {
     const names = {};
     for (const l of LANGS) { const n = m[3].match(new RegExp('^Название ' + UP[l] + ':\\s*(.+)$', 'm')); names[l] = n ? n[1].trim() : m[1]; }
-    products.push({ names, price: m[2], oos: /^Наличие:\s*нет в наличии/m.test(m[3]) });
+    const sz = m[3].match(/^Размеры \([^)]*\) в наличии:\s*(.+)$/m);
+    products.push({ names, price: m[2], oos: /^Наличие:\s*нет в наличии/m.test(m[3]), sizes: sz && !/^нет/.test(sz[1]) ? sz[1].trim() : '' });
   }
 
   function body(intent, lang) {
@@ -75,7 +77,7 @@ function makeOfflineAnswers(kb, contacts = '') {
       return parts.join('\n');
     }
     if (intent === 'payment') return T.payment[lang];
-    if (intent === 'products') return products.length ? T.products[lang] + '\n' + products.map(p => `• ${p.names[lang]} — ${p.price} ₾${p.oos ? ' (' + T.oos[lang] + ')' : ''}`).join('\n') : '';
+    if (intent === 'products') return products.length ? T.products[lang] + '\n' + products.map(p => `• ${p.names[lang]} — ${p.price} ₾${p.oos ? ' (' + T.oos[lang] + ')' : ''}${p.sizes && !p.oos ? ' — ' + T.sizes[lang] + ': ' + p.sizes : ''}`).join('\n') : '';
     if (intent === 'returns') return T.returns[lang];
     return '';
   }
@@ -87,7 +89,8 @@ function makeOfflineAnswers(kb, contacts = '') {
     if (!hit) return null;
     const b = body(hit[0], lang);
     if (!b) return null;
-    return [T.intro[lang], b, contacts, T.outro[lang]].filter(Boolean).join('\n\n');
+    // intro «ИИ перегружен…» — только когда настоящий ИИ недоступен; демо-ответчик его не показывает
+    return [opts.intro === false ? '' : T.intro[lang], b, contacts, T.outro[lang]].filter(Boolean).join('\n\n');
   }
   return { answer };
 }

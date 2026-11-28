@@ -56,6 +56,11 @@ function buildKnowledge(state, staticMd) {
     out.push(`\n### ${title} — ${price} ₾`);
     out.push(langLines(p.name, 'Название ').replace(/^Название - /gm, 'Название '));
     out.push('Наличие: ' + (p.inStock === false ? 'нет в наличии (временно отсутствует, заказать сейчас нельзя)' : 'в наличии'));
+    if (p.sizeType === 'clothing' || p.sizeType === 'shoes') {
+      const kind = p.sizeType === 'clothing' ? 'одежды' : 'обуви';
+      const list = Array.isArray(p.sizes) ? p.sizes.map(oneLine).filter(Boolean) : [];
+      out.push(`Размеры (${kind}) в наличии: ` + (list.length ? list.join(', ') : 'нет (ни одного размера сейчас нет в наличии)'));
+    }
     const desc = langLines(p.desc);
     if (desc) out.push('Описание:\n' + desc);
   });
