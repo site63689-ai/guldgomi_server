@@ -4,7 +4,7 @@
  * (центральная база содержимого сайта), покупатель выбирает только из отмеченных.
  */
 const SIZE_GRIDS = Object.freeze({
-  clothing: Object.freeze(['XS', 'S', 'M', 'L', 'XL', 'XXL']),
+  clothing: Object.freeze(['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL']),
   shoes: Object.freeze(['36', '37', '38', '39', '40', '41', '42', '43', '44', '45'])
 });
 const SIZE_TYPES = ['none', 'clothing', 'shoes'];

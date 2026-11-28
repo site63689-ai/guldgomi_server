@@ -1068,7 +1068,7 @@
         }
 
         // Размерные сетки (совпадают с сервером: src/sizes.js)
-        const SIZE_GRIDS = { clothing: ['XS', 'S', 'M', 'L', 'XL', 'XXL'], shoes: ['36', '37', '38', '39', '40', '41', '42', '43', '44', '45'] };
+        const SIZE_GRIDS = { clothing: ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL'], shoes: ['36', '37', '38', '39', '40', '41', '42', '43', '44', '45'] };
         const hasSizes = p => !!(p && SIZE_GRIDS[p.sizeType]);
         const selectedSizes = {}; // выбранный покупателем размер на карточке: только в памяти страницы
         function itemTitle(i) { return getLocalized(i.name) + (i.size ? ' — ' + msg('sizeWord') + ' ' + i.size : ''); }

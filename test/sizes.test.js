@@ -34,6 +34,8 @@ const order = items => ({ customer: { name: 'Ника', phone: PHONE, address: '
 test('сетка и размеры хранятся вместе с товаром: только стандартные значения, порядок сетки', () => {
   assert.deepEqual(cleanSizes('clothing', ['xl', 'S', 'S', '42']), { sizeType: 'clothing', sizes: ['S', 'XL'] });
   assert.deepEqual(cleanSizes('shoes', [45, '36']), { sizeType: 'shoes', sizes: ['36', '45'] });
+  assert.deepEqual(cleanSizes('clothing', ['4xl', 'XS', '3XL', 'XXL']), { sizeType: 'clothing', sizes: ['XS', 'XXL', '3XL', '4XL'] }, 'сетка одежды от XS до 4XL');
+  assert.equal(cleanOrderSize('3xl'), '3XL');
   assert.deepEqual(cleanSizes('hats', ['M']), { sizeType: 'none', sizes: [] });
   assert.deepEqual(cleanSizes(undefined), { sizeType: 'none', sizes: [] }, 'старые товары — «Без размеров»');
   const c = cleanContent(catalog());
@@ -92,4 +94,14 @@ test('Telegram, Stripe и база знаний показывают разме�
   assert.ok(!/### Носки[^#]*Размеры/.test(kb), 'у товара без сетки строки размеров нет');
   const off = makeOfflineAnswers(kb, '').answer('Какие товары у вас есть?', 'ru');
   assert.match(off, /Футболка — 20 ₾ — размеры: S, M, L/);
+});
+
+test('большие размеры одежды 3XL и 4XL: отмечаются админом и заказываются как остальные', async () => {
+  const t = setup();
+  const p = t.store.get().content.products[0];
+  t.store.applyOps({ products: { upsert: [{ ...p, sizes: ['L', '3XL', '4XL'] }] } }, 'admin');
+  assert.deepEqual(t.store.get().content.products[0].sizes, ['L', '3XL', '4XL']);
+  const r = await t.service.createOrder(order([{ id: 1, qty: 1, size: '4xl' }, { id: 1, qty: 2, size: '3XL' }]));
+  assert.deepEqual(t.service.admin.orders().find(o => o.id === r.orderId).items.map(i => [i.size, i.qty]), [['4XL', 1], ['3XL', 2]]);
+  await assert.rejects(() => t.service.createOrder(order([{ id: 1, qty: 1, size: '5XL' }])), e => e.code === 'bad_items');
 });
