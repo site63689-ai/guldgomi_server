@@ -250,7 +250,9 @@ function makeAssistant({ client, model, knowledge, getKnowledge = null, dailyLim
     return result;
   }
 
-  return { reply, stats, noteError, _rules: rules, _canary: canary, knowledgeInfo: () => ({ source: kbState.source, hash: kbState.hash }) };
+  // Сброс кэшей помощника сразу после сохранения настроек/каталога (ответы и производные базы знаний)
+  const purge = () => { cache.clear(); kbState.text = null; };
+  return { reply, stats, noteError, purge, _rules: rules, _canary: canary, knowledgeInfo: () => ({ source: kbState.source, hash: kbState.hash }) };
 }
 
 // Источник живых данных (каталог, цены, наличие, доставка из админки). Задаётся сервером при запуске.

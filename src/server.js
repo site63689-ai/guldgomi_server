@@ -19,6 +19,7 @@ const { injectApiUrl } = require('./site');
 const { makeLiveKnowledge, readSupabaseFromHtml } = require('./live-knowledge');
 const { setKnowledgeProvider } = require('./assistant');
 const { makeContentStore } = require('./content-store');
+const { makePrivateStore } = require('./private-store');
 const { makeHub } = require('./live-hub');
 const { buildKnowledge } = require('./knowledge');
 
@@ -88,12 +89,36 @@ const runtime = makeRuntime({
 });
 if (panel) panel.runtime = runtime;
 const cfg = runtime.cfg;
-const { payments, telegram } = runtime;
+const { payments } = runtime;
+// Закрытые настройки (администраторы, Telegram, IBAN, ключ API) — в базе сервера
+const privateStore = makePrivateStore(db, { onChange: e => hub.broadcast('private', { v: e.version }) });
+// Telegram: переменные окружения (TELEGRAM_*) важнее; если их нет — бот и чат из админки («Telegram и Инструкция»)
+let privTg = { key: '', inst: null };
+function privateTelegram() {
+  const t = privateStore.telegram();
+  if (!t.alerts || !t.token || !t.chatId) return null;
+  const key = t.token + '|' + t.chatId;
+  if (privTg.key !== key) privTg = { key, inst: makeTelegram({ telegram: { token: t.token, chatId: t.chatId } }) };
+  return privTg.inst;
+}
+const telegram = new Proxy({}, { get: (_, prop) => {
+  const env = runtime.telegram;
+  if (env.enabled) return env[prop];
+  const p = privateTelegram();
+  return p ? p[prop] : env[prop];
+} });
 const service = makeService({ db, cfg, payments, telegram, live: { getState: async () => (content.version() ? content.get(['products']).content : (live && live.enabled ? live.getState() : null)) }, onOrderEvent: id => hub.orderChanged(id) });
 // Сайт лежит в public/index.html. Адрес сервера подставляется в страницу автоматически (PUBLIC_BASE_URL или адрес страницы)
 let siteHtml = null;
 if (siteRaw) siteHtml = injectApiUrl(siteRaw, cfg.publicBaseUrl);
-const app = createApp({ cfg, service, getAssistant: runtime.getAssistant, panel, siteHtml, liveStats: live ? live.stats : null, content, hub });
+// Сброс кэшей сервера сразу после каждого сохранения (страница пересобирается в app.js)
+function onSaved(kind) {
+  kbCache.v = -1;
+  const a = runtime.getAssistant && runtime.getAssistant();
+  if (a && typeof a.purge === 'function') a.purge();
+  if (kind === 'private') privTg = { key: '', inst: null };
+}
+const app = createApp({ cfg, service, getAssistant: runtime.getAssistant, panel, siteHtml, liveStats: live ? live.stats : null, content, hub, privateStore, onSaved });
 
 const server = app.listen(cfg.port, () => {
   console.log(`Guldgomi server запущен на порту ${cfg.port}`);

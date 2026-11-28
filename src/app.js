@@ -6,7 +6,7 @@ const { injectServerState } = require('./site');
 
 const PUBLIC_PATHS = new Set(['/api/v1/events', '/api/v1/state', '/api/v1/state/version', '/api/v1/admin/mode', '/api/v1/assistant', '/api/v1/assistant/health', '/api/assistant/health', '/api/v1/config', '/health']);
 
-function createApp({ cfg, service, assistant = null, getAssistant = null, panel = null, siteHtml = null, liveStats = null, content = null, hub = null, minimalErrorLog = false }) {
+function createApp({ cfg, service, assistant = null, getAssistant = null, panel = null, siteHtml = null, liveStats = null, content = null, hub = null, minimalErrorLog = false, privateStore = null, onSaved = null }) {
   // В режиме «панель» ассистент может появиться или смениться без перезапуска, поэтому берём его в момент запроса
   const A = () => (getAssistant ? getAssistant() : assistant);
   const app = express();
@@ -67,6 +67,7 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
       const b = req.body && typeof req.body === 'object' ? req.body : {};
       const orderId = service.buyerMatch ? service.buyerMatch(b.orderRef) : null;
       const r = content.addReview({ author: b.author, rating: b.rating, text: b.text, verified: !!orderId });
+      purgeCaches('content');
       if (service.notifyReview) service.notifyReview({ author: r.author, rating: r.rating, text: r.text, order_id: orderId });
       res.status(201).json({ ok: true, id: r.id, status: 'pending_moderation' });
     });
@@ -132,6 +133,14 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
 
   // ---------- Админ-API (по секретному токену в заголовке Authorization: Bearer ...) ----------
   const adminAuth = rateLimit({ windowMs: 60 * 1000, max: 30 });
+  // После КАЖДОГО успешного сохранения: сброс кэшей сервера (страница, база знаний и ответы помощника)
+  // и мгновенное оповещение всех открытых вкладок — изменения сразу видны всем и не пропадают при перезагрузке
+  const page = { v: -1, html: siteHtml };
+  function purgeCaches(kind) {
+    page.v = -1;
+    try { if (typeof onSaved === 'function') onSaved(kind); } catch (e) { /* сброс кэша не должен ломать ответ */ }
+  }
+  const saved = (kind, fn) => (req, res) => { const out = fn(req); purgeCaches(kind); res.set('X-Saved', kind); res.json(out); };
   function requireAdminEnv(req, res, next) {
     if (!cfg.adminToken) return res.status(404).json({ error: 'not_found' });
     const m = /^Bearer (.+)$/.exec(req.headers.authorization || '');
@@ -197,8 +206,8 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
   const jsonBig = express.json({ limit: '15mb' });
   const byOf = req => (req.body && typeof req.body.by === 'string' ? req.body.by : '');
   if (content) {
-    app.post('/api/v1/admin/state/ops', adminAuth, requireAdmin, jsonBig, (req, res) => res.json(content.applyOps(req.body && req.body.ops, 'admin', byOf(req))));
-    app.post('/api/v1/staff/state/ops', adminAuth, requireStaff, jsonBig, (req, res) => res.json(content.applyOps(req.body && req.body.ops, 'staff', byOf(req))));
+    app.post('/api/v1/admin/state/ops', adminAuth, requireAdmin, jsonBig, saved('content', req => content.applyOps(req.body && req.body.ops, 'admin', byOf(req))));
+    app.post('/api/v1/staff/state/ops', adminAuth, requireStaff, jsonBig, saved('content', req => content.applyOps(req.body && req.body.ops, 'staff', byOf(req))));
   }
   app.get('/api/v1/staff/orders', adminAuth, requireStaff, (req, res) => res.json(service.staff.orders()));
   app.post('/api/v1/staff/orders/:id/notified', adminAuth, requireStaff, json, (req, res) => {
@@ -208,23 +217,44 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
   app.get('/api/v1/admin/bank-transfer', adminAuth, requireAdmin, (req, res) => res.json(service.admin.bankTransfer()));
   app.post('/api/v1/admin/bank-transfer', adminAuth, requireAdmin, json, (req, res) => {
     const out = service.admin.saveBankTransfer(req.body);
+    purgeCaches('config');
     if (hub) hub.configChanged(); // корзины у всех покупателей сразу покажут/скроют перевод
+    res.set('X-Saved', 'config');
     res.json(out);
   });
   // Платёжные шлюзы: какие ключи введены, адреса webhook, проверка ключей
   app.get('/api/v1/admin/payments', adminAuth, requireAdmin, (req, res) => res.json(service.admin.paymentsStatus()));
   app.post('/api/v1/admin/payments/:name/check', adminAuth, requireAdmin, wrap(async (req, res) => res.json(await service.admin.checkPayment(req.params.name))));
   // Каталог: сайт присылает свои товары и цены
-  app.post('/api/v1/admin/products/sync', adminAuth, requireAdmin, express.json({ limit: '300kb' }), (req, res) => {
-    res.json(service.admin.syncProducts(req.body && req.body.products));
-  });
+  app.post('/api/v1/admin/products/sync', adminAuth, requireAdmin, express.json({ limit: '300kb' }), saved('catalog', req => service.admin.syncProducts(req.body && req.body.products)));
+
+  // ---------- Закрытые настройки (администраторы, Telegram, IBAN, ключ API) — в базе сервера ----------
+  if (privateStore) {
+    // Вход по PIN или email проверяет сервер (PIN-коды в базе только в виде хэшей) — вход с любого устройства.
+    // Подбор: не больше 5 неудачных попыток за 15 минут с одного адреса
+    const pinFails = new Map();
+    const pinTimer = setInterval(() => { const lim = Date.now() - 15 * 60000; for (const [k, v] of pinFails) { const f = v.filter(t => t > lim); if (f.length) pinFails.set(k, f); else pinFails.delete(k); } }, 60000);
+    if (pinTimer.unref) pinTimer.unref();
+    app.post('/api/v1/admin/pin-login', limitStrict, json, (req, res) => {
+      const ip = req.ip || 'unknown';
+      const fails = (pinFails.get(ip) || []).filter(t => t > Date.now() - 15 * 60000);
+      if (fails.length >= 5) { res.set('Retry-After', '900'); return res.status(429).json({ error: 'too_many_attempts' }); }
+      if (privateStore.isEmpty()) return res.status(404).json({ error: 'no_server_admins' });
+      const admin = privateStore.verifyLogin(req.body && req.body.login);
+      if (!admin) { fails.push(Date.now()); pinFails.set(ip, fails); return res.status(401).json({ error: 'bad_login', left: Math.max(0, 5 - fails.length) }); }
+      pinFails.delete(ip);
+      res.json({ ok: true, admin });
+    });
+    app.get('/api/v1/admin/private', adminAuth, requireAdmin, (req, res) => res.json(privateStore.view()));
+    app.post('/api/v1/admin/private/migrate', adminAuth, requireAdmin, json, saved('private', req => privateStore.migrate(req.body)));
+    app.post('/api/v1/admin/private/ops', adminAuth, requireAdmin, json, saved('private', req => privateStore.applyOps(req.body && req.body.ops)));
+  }
 
   if (panel) registerPanelRoutes({ app, express, wrap, panel, requireAdmin, adminAuth, limitStrict, limitLoose });
 
   // Сам сайт (только эти два адреса — других файлов сервер не раздаёт)
   if (siteHtml) {
-    // Страница собирается с актуальным содержимым из центральной базы (пересборка только при новой версии)
-    const page = { v: -1, html: siteHtml };
+    // Страница собирается с актуальным содержимым из центральной базы (пересборка при новой версии или после сохранения)
     const currentPage = () => {
       if (!content) return siteHtml;
       const v = content.version();

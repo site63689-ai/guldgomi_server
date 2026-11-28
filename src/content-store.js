@@ -128,9 +128,16 @@ function makeContentStore(db, { onChange = () => {} } = {}) {
     const prev = load();
     const version = (prev ? prev.version : 0) + 1;
     const updatedAt = nowIso();
-    // сначала таблица цен (у неё своя транзакция), затем документ — каталог для расчёта суммы всегда не старее витрины
-    if (!changed || changed.includes('products')) syncPriceTable(content.products);
-    qPut.run(version, updatedAt, source, doc);
+    // Цены заказов и документ витрины — одной транзакцией: либо записано всё, либо ничего
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (!changed || changed.includes('products')) syncPriceTable(content.products);
+      qPut.run(version, updatedAt, source, doc);
+      db.exec('COMMIT');
+    } catch (e) { try { db.exec('ROLLBACK'); } catch (x) { /* */ } cache = null; throw e; }
+    // Проверочное чтение с диска: изменение действительно в базе, а не только в памяти процесса
+    const check = qGet.get();
+    if (!check || check.version !== version || check.doc !== doc) { cache = null; throw new HttpError(500, 'write_not_confirmed', 'Запись в базу не подтверждена'); }
     cache = { version, updatedAt, source, content };
     try { onChange({ version, sections: changed || SECTIONS }); } catch (e) { /* рассылка необязательна */ }
     return cache;
