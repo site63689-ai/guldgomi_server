@@ -17,7 +17,7 @@ const VALID_CARD = '4111 1111 1111 1111';      // тестовый номер, �
 function setup(env = {}) {
   const cfg = makeConfig(env);
   const db = openDb(':memory:');
-  upsertProducts(db, [{ id: 1, price: 30, name: { ru: 'Мёд' } }, { id: 2, price: 12.5, name: { ru: 'Чай' } }]);
+  upsertProducts(db, [{ id: 1, price: 30, name: { ru: 'Сумка' } }, { id: 2, price: 12.5, name: { ru: 'Чай' } }]);
   const sent = [];
   const telegram = { enabled: true, newOrder: o => sent.push(['new', o.id]), paid() {}, failed() {}, refunded() {}, mismatch() {}, review() {}, chat() {} };
   const service = makeService({ db, cfg, payments: { enabledNames: () => [], get: () => null }, telegram });
@@ -76,7 +76,7 @@ test('сервер проверяет общую сумму: расчёт по �
   const r = await t.service.createOrder(order({ items: [{ id: 1, qty: 1, price: 0.01, priceTetri: 1 }], total: 1 }));
   assert.equal(r.totalTetri, 3000);
   // слишком большая сумма
-  upsertProducts(t.db, [{ id: 1, price: 30000, name: { ru: 'Мёд' } }]);
+  upsertProducts(t.db, [{ id: 1, price: 30000, name: { ru: 'Сумка' } }]);
   await assert.rejects(() => t.service.createOrder(order({ items: [{ id: 1, qty: 50 }] })), e => e.code === 'bad_total');
 });
 
@@ -123,7 +123,7 @@ test('Stripe получает в точности серверную сумму 
   const orig = global.fetch;
   global.fetch = async (url, opts) => { form = new URLSearchParams(opts.body); return { ok: true, json: async () => ({ id: 'cs_test_1', url: 'https://checkout.stripe.com/c/pay/cs_test_1' }) }; };
   try {
-    await makeStripe(cfg).createPayment({ id: 'ORD-1', lang: 'ru', total_tetri: 7250, items: [{ id: 1, qty: 2, priceTetri: 3000, name: { ru: 'Мёд' } }, { id: 2, qty: 1, priceTetri: 1250, name: { ru: 'Чай' } }] });
+    await makeStripe(cfg).createPayment({ id: 'ORD-1', lang: 'ru', total_tetri: 7250, items: [{ id: 1, qty: 2, priceTetri: 3000, name: { ru: 'Сумка' } }, { id: 2, qty: 1, priceTetri: 1250, name: { ru: 'Чай' } }] });
   } finally { global.fetch = orig; }
   let sum = 0;
   for (let i = 0; form.has(`line_items[${i}][quantity]`); i++) {

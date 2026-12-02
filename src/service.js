@@ -174,7 +174,7 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     const method = String(b.method || '').toLowerCase();
     if (![...OFFLINE_METHODS, TRANSFER, ...ONLINE_METHODS].includes(method)) throw new HttpError(400, 'bad_method', 'Unknown payment method');
     if (method === TRANSFER && !bank.available()) throw new HttpError(400, 'method_unavailable', 'This payment method is not available');
-    const lang = LANGS.includes(b.lang) ? b.lang : 'ru';
+    const lang = LANGS.includes(b.lang) ? b.lang : 'ka';
     // Сумма, которую покупатель видел в корзине (в тетри). Необязательна; если прислана — должна совпасть с расчётом сервера
     let expectedTotal = null;
     if (b.expectedTotalTetri !== undefined && b.expectedTotalTetri !== null) {
@@ -429,7 +429,7 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     const b = body && typeof body === 'object' ? body : {};
     const text = clean(b.text, 1000);
     if (!text) throw new HttpError(400, 'empty_message');
-    const lang = LANGS.includes(b.lang) ? b.lang : 'ru';
+    const lang = LANGS.includes(b.lang) ? b.lang : 'ka';
     const a = analyzeMessage(text);
     q.insertMessage.run(nowIso(), text, lang, a.category, a.priority);
     telegram.chat({ text, lang, ...a });

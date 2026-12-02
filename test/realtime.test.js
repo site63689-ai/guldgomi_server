@@ -12,7 +12,7 @@ const { injectServerState } = require('../src/site');
 
 const base = () => ({
   settings: { siteName: { ru: 'Лавка' }, phone: '+995 1', tgToken: '1:SECRET', tgChatId: '42', adminCard: 'GE29TB7000000012345678', apiKey: 'k', showPayCash: false },
-  products: [{ id: 1, price: 30, name: { ru: 'Мёд' }, desc: { ru: 'Вкусный' }, images: ['https://img/1.jpg', 'javascript:alert(1)'], inStock: true, hack: 'x' }, { id: 2, price: 10, name: { ru: 'Чай' } }],
+  products: [{ id: 1, price: 30, name: { ru: 'Сумка' }, desc: { ru: 'Удобная' }, images: ['https://img/1.jpg', 'javascript:alert(1)'], inStock: true, hack: 'x' }, { id: 2, price: 10, name: { ru: 'Чай' } }],
   story: { title: { ru: 'T' }, subtitle: { ru: 'S' }, bgs: [] },
   reviews: [{ id: 5, author: 'Ника', rating: 5, text: 'Супер', approved: true }],
   admins: [{ pin: '7777' }], securityLogs: [{ details: 'LOG' }], chatSessions: [{ id: 'x' }]
@@ -51,7 +51,7 @@ test('операции админа применяются к текущему �
   const t = setup();
   t.store.seed(base(), 'seed:embedded');
   // админ А меняет цену товара 1, админ Б (с устаревшей копией) — наличие товара 2
-  const a = t.store.applyOps({ products: { upsert: [{ id: 1, price: 35, name: { ru: 'Мёд' } }] } }, 'admin', 'Анна');
+  const a = t.store.applyOps({ products: { upsert: [{ id: 1, price: 35, name: { ru: 'Сумка' } }] } }, 'admin', 'Анна');
   const b = t.store.applyOps({ products: { upsert: [{ id: 2, price: 10, name: { ru: 'Чай' }, inStock: false }] } }, 'staff', 'Иван');
   assert.deepEqual(a.changed, ['products']);
   assert.equal(b.v, a.v + 1);
@@ -173,11 +173,11 @@ test('маршруты: чтение содержимого публично, з
   assert.deepEqual(Object.keys(st.body.content), ['products']);
   assert.equal((await run(get('GET', '/api/v1/state/version').handlers, H())).body.v, 1);
 
-  const ops = { products: { upsert: [{ id: 1, price: 99, name: { ru: 'Мёд' } }] } };
+  const ops = { products: { upsert: [{ id: 1, price: 99, name: { ru: 'Сумка' } }] } };
   assert.equal((await run(get('POST', '/api/v1/admin/state/ops').handlers, { ...H(), body: { ops } })).code, 401);
   assert.equal((await run(get('POST', '/api/v1/admin/state/ops').handlers, { ...H(STAFF), body: { ops } })).code, 401);
   assert.equal((await run(get('POST', '/api/v1/admin/state/ops').handlers, { ...H(ADMIN), body: { ops } })).body.content.products[0].price, 99);
-  assert.equal((await run(get('POST', '/api/v1/staff/state/ops').handlers, { ...H(STAFF), body: { ops: { products: { upsert: [{ id: 1, price: 98, name: { ru: 'Мёд' } }] } } } })).body.v, 3);
+  assert.equal((await run(get('POST', '/api/v1/staff/state/ops').handlers, { ...H(STAFF), body: { ops: { products: { upsert: [{ id: 1, price: 98, name: { ru: 'Сумка' } }] } } } })).body.v, 3);
   await assert.rejects(() => run(get('POST', '/api/v1/staff/state/ops').handlers, { ...H(STAFF), body: { ops: { settings: { set: { phone: '1' } } } } }), e => e.status === 403);
 
   const rv = await run(get('POST', '/api/v1/state/reviews').handlers, { ...H(), body: { author: 'A', rating: 5, text: 'ok' } });

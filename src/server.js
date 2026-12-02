@@ -1,5 +1,5 @@
 'use strict';
-console.log('Guldgomi: запуск...');
+console.log('Онлайн-магазин: запуск...');
 const fs = require('node:fs');
 const path = require('node:path');
 const { makeConfig } = require('./config');
@@ -15,7 +15,7 @@ const { createApp } = require('./app');
 const { createAssistantFromConfig, probeAssistantConfig } = require('./assistant');
 const { readMode } = require('./mode');
 const { makeRuntime } = require('./runtime');
-const { injectApiUrl } = require('./site');
+const { injectApiUrl, injectCloud } = require('./site');
 const { makeLiveKnowledge, readSupabaseFromHtml } = require('./live-knowledge');
 const { setKnowledgeProvider } = require('./assistant');
 const { makeContentStore } = require('./content-store');
@@ -79,7 +79,9 @@ if (!content.version()) {
 const kbCache = { v: -1, text: null };
 setKnowledgeProvider(async () => {
   const v = content.version();
-  if (v) { if (kbCache.v !== v) { kbCache.text = buildKnowledge(content.get().content, STATIC_MD); kbCache.v = v; } return kbCache.text; }
+  // Пересборка при каждой новой версии каталога/настроек и после любого сохранения в админке (onSaved сбрасывает kbCache).
+  // Способы оплаты — реальные (какие банки подключены, включён ли перевод), а не только переключатели из настроек.
+  if (v) { if (kbCache.v !== v) { kbCache.text = buildKnowledge(content.get().content, STATIC_MD, service.publicMethods()); kbCache.v = v; } return kbCache.text; }
   return live && live.enabled ? live.getKnowledge() : null;
 });
 
@@ -98,7 +100,7 @@ function privateTelegram() {
   const t = privateStore.telegram();
   if (!t.alerts || !t.token || !t.chatId) return null;
   const key = t.token + '|' + t.chatId;
-  if (privTg.key !== key) privTg = { key, inst: makeTelegram({ telegram: { token: t.token, chatId: t.chatId } }) };
+  if (privTg.key !== key) privTg = { key, inst: makeTelegram({ telegram: { token: t.token, chatId: t.chatId, lang: cfg.telegram.lang } }) };
   return privTg.inst;
 }
 const telegram = new Proxy({}, { get: (_, prop) => {
@@ -110,7 +112,7 @@ const telegram = new Proxy({}, { get: (_, prop) => {
 const service = makeService({ db, cfg, payments, telegram, live: { getState: async () => (content.version() ? content.get(['products']).content : (live && live.enabled ? live.getState() : null)) }, onOrderEvent: id => hub.orderChanged(id) });
 // Сайт лежит в public/index.html. Адрес сервера подставляется в страницу автоматически (PUBLIC_BASE_URL или адрес страницы)
 let siteHtml = null;
-if (siteRaw) siteHtml = injectApiUrl(siteRaw, cfg.publicBaseUrl);
+if (siteRaw) siteHtml = injectCloud(injectApiUrl(siteRaw, cfg.publicBaseUrl), liveCfg.url, liveCfg.key);
 // Сброс кэшей сервера сразу после каждого сохранения (страница пересобирается в app.js)
 function onSaved(kind) {
   kbCache.v = -1;
@@ -121,7 +123,7 @@ function onSaved(kind) {
 const app = createApp({ cfg, service, getAssistant: runtime.getAssistant, panel, siteHtml, liveStats: live ? live.stats : null, content, hub, privateStore, onSaved });
 
 const server = app.listen(cfg.port, () => {
-  console.log(`Guldgomi server запущен на порту ${cfg.port}`);
+  console.log(`Сервер магазина запущен на порту ${cfg.port}`);
   console.log('Сайт на главной странице:', siteHtml ? 'да (public/index.html)' : 'нет — положите index.html в папку public/');
   const assistant = runtime.getAssistant();
   console.log('Режим секретов:', MODE === 'panel' ? 'панель администратора (ключи в зашифрованной базе)' : 'переменные окружения');

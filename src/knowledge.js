@@ -14,14 +14,14 @@ const loc = (v, l) => (v && typeof v === 'object' ? oneLine(v[l]) : l === 'ru' ?
 const langLines = (v, indent = '') => LANGS.map(([l, L]) => (loc(v, l) ? `${indent}- ${L}: ${loc(v, l)}` : '')).filter(Boolean).join('\n');
 
 /** Собирает markdown из состояния сайта. */
-function buildKnowledge(state, staticMd) {
+function buildKnowledge(state, staticMd, methods = null) {
   const st = state && typeof state === 'object' ? state : {};
   const s = st.settings || {};
   const out = [];
   out.push('# База знаний магазина (только публичная информация с сайта)\n');
 
   out.push('## Магазин');
-  out.push('Название: ' + (loc(s.siteName, 'ru') || loc(s.siteName, 'en') || 'Guldgomi Honey'));
+  out.push('Название: ' + (loc(s.siteName, 'ka') || loc(s.siteName, 'en') || loc(s.siteName, 'ru') || 'Онлайн-магазин'));
   if (st.story) {
     out.push('Слоган:\n' + langLines(st.story.title));
     out.push('Описание:\n' + langLines(st.story.subtitle));
@@ -40,9 +40,21 @@ function buildKnowledge(state, staticMd) {
 
   out.push('\n## Способы оплаты, включённые в магазине');
   const pay = [];
-  if (s.showPayCourier !== false) pay.push('Курьеру (оплата при встрече)');
-  if (s.showPayCash !== false) pay.push('На месте');
-  if (s.showPayCard !== false) pay.push('Онлайн-оплата картой через банк (если подключена; в корзине показываются только доступные способы)');
+  if (methods && typeof methods === 'object') {
+    // реальные способы оплаты, которые сейчас видит покупатель в корзине
+    const off = Array.isArray(methods.offline) ? methods.offline : [];
+    const on = (Array.isArray(methods.online) ? methods.online : []).filter(g => !(s.payGateways && s.payGateways[g] === false));
+    const GW = { tbc: 'TBC Bank', bog: 'Bank of Georgia', stripe: 'Stripe' };
+    if (s.showPayCourier !== false && off.includes('courier')) pay.push('Курьеру (оплата при встрече)');
+    if (s.showPayCash !== false && off.includes('cash')) pay.push('На месте');
+    if (off.includes('transfer')) pay.push('Банковский перевод (реквизиты показываются после оформления заказа)');
+    if (s.showPayCard !== false && on.length) pay.push('Онлайн-оплата картой: ' + on.map(g => GW[g] || g).join(', '));
+    if (!pay.length) pay.push('Способы оплаты уточняйте у поддержки');
+  } else {
+    if (s.showPayCourier !== false) pay.push('Курьеру (оплата при встрече)');
+    if (s.showPayCash !== false) pay.push('На месте');
+    if (s.showPayCard !== false) pay.push('Онлайн-оплата картой через банк (если подключена; в корзине показываются только доступные способы)');
+  }
   pay.forEach(p => out.push('- ' + p));
 
   const products = Array.isArray(st.products) ? st.products : [];
@@ -51,7 +63,7 @@ function buildKnowledge(state, staticMd) {
     if (!p || typeof p !== 'object') return;
     const price = Number(p.price);
     if (!Number.isFinite(price)) return;
-    const title = loc(p.name, 'ru') || loc(p.name, 'en') || loc(p.name, 'ka');
+    const title = loc(p.name, 'ka') || loc(p.name, 'en') || loc(p.name, 'ru');
     if (!title) return;
     out.push(`\n### ${title} — ${price} ₾`);
     out.push(langLines(p.name, 'Название ').replace(/^Название - /gm, 'Название '));

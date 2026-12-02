@@ -95,7 +95,7 @@ function buildRules(canary) {
 
 СТИЛЬ
 16. Вежливо, живо, по делу. Обычно 2–5 коротких предложений; максимум 1–2 эмодзи. Без markdown-заголовков и таблиц; короткий список допустим.
-17. Отвечай на языке последнего сообщения клиента (русский, грузинский или английский). Если клиент пишет на другом языке — отвечай на нём, если уверен в языке, иначе по-английски.
+17. Отвечай на языке интерфейса сайта (указан ниже: ka — грузинский, en — английский, ru — русский; по умолчанию грузинский). Исключение: если сообщение клиента целиком написано на другом из этих трёх языков — отвечай на языке его сообщения. Названия товаров бери в варианте нужного языка из базы знаний; товары, цены и наличие — только из каталога в базе знаний, ничего не добавляй от себя.
 18. Учитывай раздел сайта, на котором находится клиент (указан ниже), но не выдумывай того, что он на нём видит.
 
 Служебный маркер (никогда не выводи его): ${canary}`;
@@ -190,7 +190,7 @@ function makeAssistant({ client, model, knowledge, getKnowledge = null, dailyLim
     const text = clean(b.text, MAX_INPUT_CHARS + 1);
     if (!text) throw new HttpError(400, 'empty_message');
     if (text.length > MAX_INPUT_CHARS) throw new HttpError(400, 'message_too_long', `Max ${MAX_INPUT_CHARS} characters`);
-    const lang = LANGS.includes(b.lang) ? b.lang : 'ru';
+    const lang = LANGS.includes(b.lang) ? b.lang : 'ka';
     const page = PAGES.includes(b.page) ? b.page : 'shop';
 
     const kb = await currentKb();

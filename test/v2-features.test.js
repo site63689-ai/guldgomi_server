@@ -21,7 +21,7 @@ const PHONE = '+995 555 11 22 33';
 function setup({ live = null } = {}) {
   const cfg = makeConfig({});
   const db = openDb(':memory:');
-  upsertProducts(db, [{ id: 1, price: 30, name: { ru: 'Мёд', ka: 'თ', en: 'Honey' } }, { id: 2, price: 10, inStock: false, name: { ru: 'Чай', ka: 'ჩ', en: 'Tea' } }, { id: 3, price: 5, name: { ru: 'Свеча', ka: 'ს', en: 'Candle' } }]);
+  upsertProducts(db, [{ id: 1, price: 30, name: { ru: 'Сумка', ka: 'ჩ', en: 'Bag' } }, { id: 2, price: 10, inStock: false, name: { ru: 'Чай', ka: 'ჩ', en: 'Tea' } }, { id: 3, price: 5, name: { ru: 'Свеча', ka: 'ს', en: 'Candle' } }]);
   const sent = [];
   const rec = n => (...a) => { sent.push([n, a[0] && a[0].id, a[1]]); };
   const telegram = { enabled: true, newOrder: rec('new'), paid: rec('paid'), failed: rec('failed'), refunded: rec('refunded'), mismatch: rec('mismatch'), review: rec('review'), chat: rec('chat'), refundNeeded: rec('refundNeeded'), cancelled: rec('cancelled'), refundConfirmed: rec('refundConfirmed') };
@@ -52,7 +52,7 @@ test('наличие по живым данным админки важнее к
 
 test('syncProducts сохраняет статус наличия', () => {
   const t = setup();
-  t.service.admin.syncProducts([{ id: 1, price: 30, inStock: false, name: { ru: 'Мёд' } }, { id: 2, price: 10, name: { ru: 'Чай' } }]);
+  t.service.admin.syncProducts([{ id: 1, price: 30, inStock: false, name: { ru: 'Сумка' } }, { id: 2, price: 10, name: { ru: 'Чай' } }]);
   assert.deepEqual(t.service.listProducts().map(p => [p.id, p.inStock]), [[1, false], [2, true]]);
 });
 
@@ -232,7 +232,7 @@ test('антиспам заказов: повтор с того же IP слиш
 // ---------- живая база знаний ----------
 test('живая база знаний: свежие цены и наличие из админки без перезапуска; кэш; запасной вариант', async () => {
   let t0 = 1000, calls = 0;
-  let payload = { settings: { siteName: { ru: 'Лавка' }, phone: '+995 555 00 00 00', delPrice: { ru: 'Доставка 7 ₾' } }, products: [{ id: 1, price: 30, name: { ru: 'Мёд' }, inStock: true }] };
+  let payload = { settings: { siteName: { ru: 'Лавка' }, phone: '+995 555 00 00 00', delPrice: { ru: 'Доставка 7 ₾' } }, products: [{ id: 1, price: 30, name: { ru: 'Сумка' }, inStock: true }] };
   const fetchImpl = async (url, opts) => {
     calls++;
     assert.match(url, /\/rest\/v1\/site_state\?id=eq\.main/);
@@ -241,13 +241,13 @@ test('живая база знаний: свежие цены и наличие 
   };
   const live = makeLiveKnowledge({ url: 'https://abc.supabase.co', key: 'pub_key', staticMd: STATIC, ttlMs: 15000, fetchImpl, now: () => t0 });
   let kb = await live.getKnowledge();
-  assert.ok(kb.includes('Мёд — 30 ₾') && kb.includes('Наличие: в наличии') && kb.includes('Доставка 7 ₾'));
-  payload = { ...payload, products: [{ id: 1, price: 35, name: { ru: 'Мёд' }, inStock: false }], settings: { ...payload.settings, delPrice: { ru: 'Доставка 9 ₾' } } };
+  assert.ok(kb.includes('Сумка — 30 ₾') && kb.includes('Наличие: в наличии') && kb.includes('Доставка 7 ₾'));
+  payload = { ...payload, products: [{ id: 1, price: 35, name: { ru: 'Сумка' }, inStock: false }], settings: { ...payload.settings, delPrice: { ru: 'Доставка 9 ₾' } } };
   await live.getKnowledge();
   assert.equal(calls, 1, 'в пределах ttl используется кэш');
   t0 += 16000;
   kb = await live.getKnowledge();
-  assert.ok(kb.includes('Мёд — 35 ₾') && /Наличие: нет в наличии/.test(kb) && kb.includes('Доставка 9 ₾'));
+  assert.ok(kb.includes('Сумка — 35 ₾') && /Наличие: нет в наличии/.test(kb) && kb.includes('Доставка 9 ₾'));
   // облако упало — остаётся последний удачный снимок
   const broken = makeLiveKnowledge({ url: 'https://abc.supabase.co', key: 'k', fetchImpl: async () => { throw new Error('down'); } });
   assert.equal(await broken.getKnowledge(), null);
@@ -270,12 +270,12 @@ function fakeClient(answer = 'ok') {
 }
 
 test('ИИ-помощник берёт базу знаний при каждом вопросе; кэш сбрасывается при изменении данных', async () => {
-  let liveKb = KB.replace('Каштановый мёд — 45 ₾', 'Каштановый мёд — 50 ₾');
-  const c = fakeClient(req => (req.system[1].text.includes('— 50 ₾') ? 'цена 50' : 'цена 55'));
+  let liveKb = KB.replace('ტყავის ჩანთა — 89 ₾', 'ტყავის ჩანთა — 77 ₾');
+  const c = fakeClient(req => (req.system[1].text.includes('— 77 ₾') ? 'цена 77' : 'цена 78'));
   const a = makeAssistant({ client: c, model: 'm', knowledge: KB, getKnowledge: async () => liveKb });
-  assert.equal((await a.reply({ text: 'Сколько стоит каштановый?' })).reply, 'цена 50');
-  liveKb = KB.replace('Каштановый мёд — 45 ₾', 'Каштановый мёд — 55 ₾');
-  assert.equal((await a.reply({ text: 'Сколько стоит каштановый?' })).reply, 'цена 55', 'новая цена из админки сразу в ответе, старый кэш не используется');
+  assert.equal((await a.reply({ text: 'Сколько стоит сумка?' })).reply, 'цена 77');
+  liveKb = KB.replace('ტყავის ჩანთა — 89 ₾', 'ტყავის ჩანთა — 78 ₾');
+  assert.equal((await a.reply({ text: 'Сколько стоит сумка?' })).reply, 'цена 78', 'новая цена из админки сразу в ответе, старый кэш не используется');
   assert.equal(c.calls.length, 2);
   assert.equal(a.knowledgeInfo().source, 'live');
   // живые данные недоступны — статичная база
@@ -289,17 +289,17 @@ test('правила помощника: универсальный магази
   const a = makeAssistant({ client: c, model: 'm', knowledge: KB });
   await a.reply({ text: 'вопрос' });
   const rules = c.calls[0].system[0].text;
-  assert.ok(!/натурального грузинского мёда/.test(rules), 'не привязан только к мёду');
+  assert.ok(!/натурального грузинского/.test(rules), 'не привязан к одной товарной нише');
   for (const part of ['нет в наличии', 'Отмена заказа и возврат денег', '«Поддержка»', 'МОДЕРАЦИЯ', 'мат, оскорбления', 'спам']) assert.ok(rules.includes(part), part);
 });
 
 test('вопрос о возврате: помощник отвечает и всегда предлагает оператора («Поддержка»)', async () => {
   const a = makeAssistant({ client: fakeClient('Отменить заказ можно в «Мои заказы».'), model: 'm', knowledge: KB });
-  const r = await a.reply({ text: 'Как оформить возврат?' });
+  const r = await a.reply({ text: 'Как оформить возврат?', lang: 'ru' });
   assert.equal(r.handoff, true);
   // ИИ недоступен — ответ по справке тоже про возврат
   const off = makeAssistant({ client: fakeClient(Object.assign(new Error('busy'), { status: 429 })), model: 'm', knowledge: KB });
-  const o = await off.reply({ text: 'Как оформить возврат?' });
+  const o = await off.reply({ text: 'Как оформить возврат?', lang: 'ru' });
   assert.ok(o.offline && /Мои заказы/.test(o.reply) && o.handoff === true);
   const en = await off.reply({ text: 'How do I get a refund?', lang: 'en' });
   assert.ok(/My Orders/.test(en.reply));
@@ -307,7 +307,7 @@ test('вопрос о возврате: помощник отвечает и в�
 
 test('модерация: брань, спам и бессмыслица не уходят в модель; обычный вопрос с грубым словом — уходит', async () => {
   for (const bad of ['сука блять', 'fuck you idiot', 'ааааааааааааааа', 'купи http://a.ru и https://b.ru', '!!!???']) assert.ok(moderate(bad), bad);
-  for (const ok of ['Сколько стоит доставка?', 'x', '1', 'рра', 'Какие товары у вас есть?', 'Отменный мёд!']) assert.ok(!moderate(ok), ok);
+  for (const ok of ['Сколько стоит доставка?', 'x', '1', 'рра', 'Какие товары у вас есть?', 'Отменная сумка!']) assert.ok(!moderate(ok), ok);
   const c = fakeClient('Доставка стоит 5 ₾.');
   const a = makeAssistant({ client: c, model: 'm', knowledge: KB });
   const m = await a.reply({ text: 'сука блять', lang: 'ru' });

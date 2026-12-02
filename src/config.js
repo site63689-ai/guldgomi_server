@@ -114,7 +114,9 @@ function makeConfig(env = process.env) {
     // Живые данные админки для ИИ-помощника и проверки наличия (по умолчанию адрес и публичный ключ берутся из index.html)
     live: { url: trimSlash(env.SUPABASE_URL), key: String(env.SUPABASE_PUBLISHABLE_KEY || env.SUPABASE_ANON_KEY || '').trim(), disabled: /^(0|off|false|no)$/i.test(String(env.LIVE_KNOWLEDGE || '').trim()), ttlMs: (Number(env.LIVE_KNOWLEDGE_TTL_SEC) || 15) * 1000 },
     defaultGateway: String(env.DEFAULT_PAYMENT_GATEWAY || '').toLowerCase(),
-    telegram: { token: (env.TELEGRAM_BOT_TOKEN || '').trim(), chatId: (env.TELEGRAM_CHAT_ID || '').trim() },
+    telegram: { token: (env.TELEGRAM_BOT_TOKEN || '').trim(), chatId: (env.TELEGRAM_CHAT_ID || '').trim(), lang: ['ka', 'en', 'ru'].includes(String(env.NOTIFY_LANG || '').trim()) ? String(env.NOTIFY_LANG).trim() : 'ka' },
+    // Название магазина для описания платежа в банке (TBC); пусто — «Order ORD-…»
+    shopName: String(env.SHOP_NAME || '').trim().slice(0, 30),
     assistant: makeAssistantConfig(env),
     reconcileEveryMs: (Number(env.RECONCILE_MINUTES) || 5) * 60 * 1000,
     bog,

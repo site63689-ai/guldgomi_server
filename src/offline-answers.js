@@ -11,7 +11,7 @@ const INTENTS = [
   ['returns', /возврат|вернуть деньг|верните деньг|вернуть заказ|отмен[аиуыеё]|отменить|refund|money back|\breturn|cancel|დაბრუნ|გაუქმ/i],
   ['delivery', /достав|курьер|самовывоз|shipping|deliver|courier|მიწოდ|კურიერ|გადმოგზავნ/i],
   ['payment', /оплат|карт[аойуе]|налич|платёж|платеж|payment|\bpay\b|card|cash|გადახდ|ბარათ|ნაღდი/i],
-  ['products', /мёд|мед\b|мёда|меда|товар|цен[ауыё]|стоит|каталог|ассортимент|honey|price|cost|product|catalog|what do you (have|sell)|თაფლ|ფას|პროდუქტ|რა ღირს/i]
+  ['products', /товар|цен[ауыё]|стоит|каталог|ассортимент|price|cost|product|catalog|what do you (have|sell)|ფას|პროდუქტ|რა ღირს/i]
 ];
 
 const T = {
@@ -83,8 +83,8 @@ function makeOfflineAnswers(kb, contacts = '', opts = {}) {
   }
 
   /** Возвращает ответ или null, если вопрос не про доставку, оплату или товары */
-  function answer(text, lang = 'ru') {
-    if (!LANGS.includes(lang)) lang = 'ru';
+  function answer(text, lang = 'ka') {
+    if (!LANGS.includes(lang)) lang = 'ka';
     const hit = INTENTS.find(([, rx]) => rx.test(text));
     if (!hit) return null;
     const b = body(hit[0], lang);

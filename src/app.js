@@ -2,7 +2,8 @@
 const express = require('express');
 const { HttpError, rateLimit, safeEqual } = require('./util');
 const { registerPanelRoutes } = require('./panel-routes');
-const { injectServerState } = require('./site');
+const path = require('node:path');
+const { injectServerState, injectMeta } = require('./site');
 
 const PUBLIC_PATHS = new Set(['/api/v1/events', '/api/v1/state', '/api/v1/state/version', '/api/v1/admin/mode', '/api/v1/assistant', '/api/v1/assistant/health', '/api/assistant/health', '/api/v1/config', '/health']);
 
@@ -252,16 +253,36 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
 
   if (panel) registerPanelRoutes({ app, express, wrap, panel, requireAdmin, adminAuth, limitStrict, limitLoose });
 
-  // Сам сайт (только эти два адреса — других файлов сервер не раздаёт)
+  // Картинки сайта: логотип, иконка вкладки, превью ссылки (только папка public/assets, только картинки)
+  const ASSETS_DIR = path.join(__dirname, '..', 'public', 'assets');
+  app.get('/assets/:file', limitLoose, (req, res) => {
+    const f = String(req.params.file || '');
+    if (!/^[a-z0-9-]+\.(png|jpe?g|webp|svg|ico)$/i.test(f)) return res.status(404).json({ error: 'not_found' });
+    res.set('Cache-Control', 'public, max-age=86400');
+    res.sendFile(path.join(ASSETS_DIR, f), err => { if (err && !res.headersSent) res.status(404).json({ error: 'not_found' }); });
+  });
+  app.get('/favicon.ico', (req, res) => res.redirect(301, '/assets/favicon.png'));
+
+  // Сам сайт
   if (siteHtml) {
     // Страница собирается с актуальным содержимым из центральной базы (пересборка при новой версии или после сохранения)
     const currentPage = () => {
       if (!content) return siteHtml;
       const v = content.version();
-      if (v !== page.v) { page.html = injectServerState(siteHtml, content.get()); page.v = v; }
+      if (v !== page.v) { const st = content.get(); page.html = injectServerState(siteHtml, st); page.meta = st.content; page.v = v; }
       return page.html;
     };
-    const serveSite = (req, res) => { res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); res.send(currentPage()); };
+    // Адрес сайта для полных ссылок в превью: PUBLIC_BASE_URL / SITE_URL, иначе адрес, по которому открыли страницу
+    const baseFor = req => {
+      if (cfg.siteUrl || cfg.publicBaseUrl) return cfg.siteUrl || cfg.publicBaseUrl;
+      const host = (req.headers && req.headers.host) || '';
+      return /^[a-z0-9.-]+(:\d+)?$/i.test(host) ? (req.protocol || 'https') + '://' + host : '';
+    };
+    const serveSite = (req, res) => {
+      res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      const html = currentPage();
+      res.send(injectMeta(html, page.meta || null, baseFor(req)));
+    };
     app.get('/', serveSite);
     app.get('/index.html', serveSite);
   }
