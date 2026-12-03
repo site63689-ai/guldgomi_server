@@ -19,7 +19,7 @@ const { injectApiUrl, injectCloud } = require('./site');
 const { makeLiveKnowledge, readSupabaseFromHtml } = require('./live-knowledge');
 const { setKnowledgeProvider } = require('./assistant');
 const { makeContentStore } = require('./content-store');
-const { makePrivateStore } = require('./private-store');
+const { makePrivateStore, DEFAULT_ADMINS } = require('./private-store');
 const { makeHub } = require('./live-hub');
 const { buildKnowledge } = require('./knowledge');
 
@@ -94,6 +94,7 @@ const cfg = runtime.cfg;
 const { payments } = runtime;
 // Закрытые настройки (администраторы, Telegram, IBAN, ключ API) — в базе сервера
 const privateStore = makePrivateStore(db, { onChange: e => hub.broadcast('private', { v: e.version }) });
+try { if (privateStore.seedDefaults(DEFAULT_ADMINS)) console.log('[admins] стартовые администраторы созданы в базе (PIN по умолчанию — смените в «Роли администраторов»)'); } catch (e) { console.error('[admins] seed failed:', e.message); }
 // Telegram: переменные окружения (TELEGRAM_*) важнее; если их нет — бот и чат из админки («Telegram и Инструкция»)
 let privTg = { key: '', inst: null };
 function privateTelegram() {
@@ -109,7 +110,7 @@ const telegram = new Proxy({}, { get: (_, prop) => {
   const p = privateTelegram();
   return p ? p[prop] : env[prop];
 } });
-const service = makeService({ db, cfg, payments, telegram, live: { getState: async () => (content.version() ? content.get(['products']).content : (live && live.enabled ? live.getState() : null)) }, onOrderEvent: id => hub.orderChanged(id) });
+const service = makeService({ db, cfg, payments, telegram, live: { getState: async () => (content.version() ? content.get(['products', 'settings']).content : (live && live.enabled ? live.getState() : null)) }, onOrderEvent: id => hub.orderChanged(id) });
 // Сайт лежит в public/index.html. Адрес сервера подставляется в страницу автоматически (PUBLIC_BASE_URL или адрес страницы)
 let siteHtml = null;
 if (siteRaw) siteHtml = injectCloud(injectApiUrl(siteRaw, cfg.publicBaseUrl), liveCfg.url, liveCfg.key);

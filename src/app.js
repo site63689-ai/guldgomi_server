@@ -5,6 +5,23 @@ const { registerPanelRoutes } = require('./panel-routes');
 const path = require('node:path');
 const { injectServerState, injectMeta } = require('./site');
 
+// Политика безопасности содержимого страницы магазина. 'unsafe-inline' нужен: скрипты и обработчики встроены в index.html.
+// Запрещает плагины (object), подмену <base>, отправку форм на чужие сайты и встраивание страницы в чужие фреймы.
+const SITE_CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' data: https://fonts.gstatic.com",
+  "img-src 'self' data: blob: https:",
+  "connect-src 'self' https: wss:",
+  "media-src 'self' data: blob: https:",
+  "frame-src 'none'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'self'"
+].join('; ');
+
 const PUBLIC_PATHS = new Set(['/api/v1/events', '/api/v1/state', '/api/v1/state/version', '/api/v1/admin/mode', '/api/v1/assistant', '/api/v1/assistant/health', '/api/assistant/health', '/api/v1/config', '/health']);
 
 function createApp({ cfg, service, assistant = null, getAssistant = null, panel = null, siteHtml = null, liveStats = null, content = null, hub = null, minimalErrorLog = false, privateStore = null, onSaved = null }) {
@@ -16,7 +33,10 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
 
   // Заголовки безопасности
   app.use((req, res, next) => {
-    res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store', 'X-Frame-Options': 'SAMEORIGIN' });
+    res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store', 'X-Frame-Options': 'SAMEORIGIN',
+      'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()', 'Cross-Origin-Opener-Policy': 'same-origin-allow-popups' });
+    // HTTPS-only для браузера (только когда сайт уже открыт по HTTPS — локальная разработка по http не ломается)
+    if (req.secure) res.set('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
     next();
   });
 
@@ -38,11 +58,13 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
   const json = express.json({ limit: '20kb' });
   const limitStrict = rateLimit({ windowMs: 60 * 1000, max: 20 });
   const limitLoose = rateLimit({ windowMs: 60 * 1000, max: 120 });
+  // Вебхуки: банк шлёт немного уведомлений; лимит защищает от засыпания сервера поддельными запросами
+  const limitWebhook = rateLimit({ windowMs: 60 * 1000, max: 300 });
 
   app.get('/health', (req, res) => res.json({ ok: true }));
 
   // ---------- Вебхуки банков: нужно СЫРОЕ тело (для проверки подписи BOG) ----------
-  app.post('/api/v1/webhooks/:provider', express.raw({ type: '*/*', limit: '200kb' }), wrap(async (req, res) => {
+  app.post('/api/v1/webhooks/:provider', limitWebhook, express.raw({ type: '*/*', limit: '200kb' }), wrap(async (req, res) => {
     const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
     const out = await service.handleWebhook(String(req.params.provider), body, req.headers, req.ip);
     res.status(200).json(out);
@@ -279,7 +301,7 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
       return /^[a-z0-9.-]+(:\d+)?$/i.test(host) ? (req.protocol || 'https') + '://' + host : '';
     };
     const serveSite = (req, res) => {
-      res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': SITE_CSP });
       const html = currentPage();
       res.send(injectMeta(html, page.meta || null, baseFor(req)));
     };

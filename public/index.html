@@ -958,7 +958,6 @@
       "id": 1,
       "name": "მთავარი ადმინისტრატორი",
       "email": "admin@example.com",
-      "pin": "7777",
       "role": "super",
       "canManageAdmins": true,
       "canEditProducts": true,
@@ -969,7 +968,6 @@
       "id": 2,
       "name": "მენეჯერი",
       "email": "manager@example.com",
-      "pin": "8888",
       "role": "junior",
       "canManageAdmins": false,
       "canEditProducts": true,
@@ -1214,6 +1212,10 @@
         function esc(s) {
             return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         }
+        // Значение для встроенного обработчика onclick="f(...)": строка JSON внутри экранированного атрибута.
+        // Одного esc() тут мало — браузер раскодирует &#39; обратно в кавычку ДО запуска кода.
+        function jsArg(v) { return esc(JSON.stringify(String(v == null ? '' : v))); }
+        function jsNum(v) { const n = Number(v); return Number.isFinite(n) ? n : 0; }
         function tgEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
         function safeImg(u) {
             u = String(u || '');
@@ -1421,6 +1423,17 @@
             return copy;
         }
 
+        // Переписка из облака могла быть изменена кем угодно с публичным ключом: берём только корректные записи
+        function cleanCloudChats(list) {
+            return list.filter(s => s && typeof s === 'object' && /^cust_[a-z0-9_]{1,60}$/i.test(String(s.id || '')))
+                .slice(0, 300)
+                .map(s => Object.assign({}, s, {
+                    customerName: String(s.customerName || '').slice(0, 80),
+                    priority: s.priority === 'high' ? 'high' : 'normal',
+                    messages: (Array.isArray(s.messages) ? s.messages : []).filter(m => m && typeof m === 'object' && typeof m.text === 'string').slice(-200)
+                }));
+        }
+
         async function syncStateToCloud() {
             if (!supabaseClient) return;
             try {
@@ -1438,7 +1451,8 @@
         }
 
         async function syncOrderToCloud(order) {
-            if (!supabaseClient || !order) return;
+            // С собственным сервером заказы хранятся в его базе: имя, телефон и адрес покупателя в облако не копируем
+            if (!supabaseClient || !order || SERVER_MODE || order.server) return;
             try {
                 const { error } = await supabaseClient
                     .from('orders')
@@ -1485,8 +1499,8 @@
                 if (SERVER_MODE && !stateErr && stateRow && stateRow.payload && typeof stateRow.payload === 'object') {
                     // Из облака берём только переписку чатов: каталог, цены и настройки — только из центральной базы сервера
                     const p = stateRow.payload;
-                    if (Array.isArray(p.chatSessions)) state.chatSessions = p.chatSessions;
-                    if (Array.isArray(p.messages)) state.messages = p.messages;
+                    if (Array.isArray(p.chatSessions)) state.chatSessions = cleanCloudChats(p.chatSessions);
+                    if (Array.isArray(p.messages)) state.messages = p.messages.filter(m => m && typeof m === 'object' && typeof m.text === 'string').slice(-500);
                     state = normalizeState(state);
                     persist();
                 } else if (!stateErr && stateRow && stateRow.payload && typeof stateRow.payload === 'object') {
@@ -2844,10 +2858,10 @@
                         </div>
                     </div>
                     <div class="qty-box">
-                        <button type="button" class="qty-btn" onclick="changeQty(${l.p.id}, -1, '${esc(l.size)}')">−</button>
+                        <button type="button" class="qty-btn" onclick="changeQty(${jsNum(l.p.id)}, -1, ${jsArg(l.size)})">−</button>
                         <strong>${l.qty}</strong>
-                        <button type="button" class="qty-btn" onclick="changeQty(${l.p.id}, 1, '${esc(l.size)}')">+</button>
-                        <button type="button" class="btn" style="background:#dc2626; padding:0.3rem 0.6rem; font-size:0.85rem;" onclick="removeFromCart(${l.p.id}, '${esc(l.size)}')">✕</button>
+                        <button type="button" class="qty-btn" onclick="changeQty(${jsNum(l.p.id)}, 1, ${jsArg(l.size)})">+</button>
+                        <button type="button" class="btn" style="background:#dc2626; padding:0.3rem 0.6rem; font-size:0.85rem;" onclick="removeFromCart(${jsNum(l.p.id)}, ${jsArg(l.size)})">✕</button>
                     </div>
                 </div>`).join('');
             totalEl.textContent = msg('total') + ': ' + cartTotal() + ' ₾';
@@ -3148,8 +3162,8 @@
                         <span style="font-weight:800; font-size:1.1rem; color:var(--primary);">${esc(msg('sum'))}: ${esc(ord.total)} ₾</span>
                         ${st === 'delivered'
                             ? `<span style="color:#059669; font-weight:700; font-size:0.9rem;">${esc(msg('received'))}</span>`
-                            : (canConfirm ? `<button type="button" class="btn" style="background:#059669; padding:0.5rem 1rem; font-size:0.85rem;" onclick="confirmOrderReceived('${esc(ord.id)}')">${esc(msg('confirmRecv'))}</button>` : '')}
-                        ${canCancel ? `<button type="button" class="btn cust-cancel-btn" onclick="cancelCustomerOrder('${esc(ord.id)}')">${esc(msg('custCancelBtn'))}</button>` : ''}
+                            : (canConfirm ? `<button type="button" class="btn" style="background:#059669; padding:0.5rem 1rem; font-size:0.85rem;" onclick="confirmOrderReceived(${jsArg(ord.id)})">${esc(msg('confirmRecv'))}</button>` : '')}
+                        ${canCancel ? `<button type="button" class="btn cust-cancel-btn" onclick="cancelCustomerOrder(${jsArg(ord.id)})">${esc(msg('custCancelBtn'))}</button>` : ''}
                     </div>
                 </div>`;
             }).join('');
@@ -3624,11 +3638,12 @@
                     const r = await withMaster(() => srvAdmin('GET', '/private'));
                     if (!r || !r.ok || !r.data) return null;
                     let view = r.data;
-                    if (!view.admins.length) {
+                    const ownLocal = b => b.admins.some(a => a.pin && !DEFAULT_PINS.includes(String(a.pin)));
+                    if (!view.admins.length || (view.seeded && ownLocal(privateRevert || privateBaseline) && !privateMigrateDeclined)) {
                         const base = privateRevert || privateBaseline;
-                        if (!base.admins.some(a => a.pin) || privateMigrateDeclined) return null;
+                        if (!base.admins.some(a => a.pin) || privateMigrateDeclined) { if (view.admins.length) { applyServerPrivate(view); return view; } return null; }
                         // Однократный перенос: показываем, кто именно будет перенесён — вдруг настоящие администраторы на другом устройстве
-                        if (!confirm(msg('privMigrateConfirm', { list: base.admins.map(a => '• ' + a.name + ' (' + a.role + ')').join('\n') }))) { privateMigrateDeclined = true; return null; }
+                        if (!confirm(msg('privMigrateConfirm', { list: base.admins.map(a => '• ' + a.name + ' (' + a.role + ')').join('\n') }))) { privateMigrateDeclined = true; if (view.admins.length) { applyServerPrivate(view); return view; } return null; }
                         const m = await withMaster(() => srvAdmin('POST', '/private/migrate', base));
                         if (!m || !m.ok || !m.data) return null;
                         view = m.data;
@@ -3913,8 +3928,12 @@
                 if (r && r.status === 429) { alert(msg('lockedNow')); return; }
                 // 404 — администраторы ещё не перенесены на сервер (или сервер недоступен): проверка в браузере, как раньше
             }
-            const admin = entered ? state.admins.find(a => (a.pin && String(a.pin).toLowerCase() === entered) || (a.email && a.email.toLowerCase() === entered)) : null;
-            if (admin) adminLoginSuccess(admin, !!(admin.pin && DEFAULT_PINS.includes(String(admin.pin))));
+            // PIN-коды больше не лежат открытым текстом в коде страницы. С сервером их проверяет только сервер;
+            // без сервера (статичный сайт) стартовые администраторы входят по PIN по умолчанию, как раньше
+            const pinOf = a => (a.pin ? String(a.pin) : (!SERVER_MODE && (a.id === 1 || a.id === 2) ? DEFAULT_PINS[a.id - 1] : ''));
+            const emailLoginOk = a => a.email && a.email.toLowerCase() === entered && !/@example\.(com|org|net)$/.test(a.email.toLowerCase());
+            const admin = entered ? state.admins.find(a => (pinOf(a) && pinOf(a).toLowerCase() === entered) || emailLoginOk(a)) : null;
+            if (admin) adminLoginSuccess(admin, !!(pinOf(admin) && DEFAULT_PINS.includes(pinOf(admin))));
             else adminLoginFail(entered);
         }
 
@@ -3993,7 +4012,7 @@
                         <strong>${esc(a.name)}</strong> <span style="font-size:0.8rem; background:${col[0]}; color:${col[1]}; padding:2px 6px; border-radius:4px; font-weight:700;">${esc(roleLabel(a.role))}</span>
                         <div style="font-size:0.85rem; color:var(--text-light); margin-top:2px;">✉️ ${esc(a.email || '—')}${isSuper ? ' | 🔑 PIN: <code>' + esc(a.pin || '••••') + '</code>' : ''}</div>
                     </div>
-                    ${isSuper ? `<div style="display:flex; gap:0.5rem;"><button type="button" class="btn btn-outline btn-sm" onclick="changeAdminPin(${a.id})">${esc(msg('changePin'))}</button>${a.role !== 'super' ? `<button type="button" class="btn btn-sm" style="background:#dc2626;" onclick="deleteAdmin(${a.id})">${esc(msg('del'))}</button>` : ''}</div>` : ''}
+                    ${isSuper ? `<div style="display:flex; gap:0.5rem;"><button type="button" class="btn btn-outline btn-sm" onclick="changeAdminPin(${jsNum(a.id)})">${esc(msg('changePin'))}</button>${a.role !== 'super' ? `<button type="button" class="btn btn-sm" style="background:#dc2626;" onclick="deleteAdmin(${jsNum(a.id)})">${esc(msg('del'))}</button>` : ''}</div>` : ''}
                 </div>`;
             }).join('');
         }
@@ -4041,13 +4060,13 @@
                 const buyLabel = needSize && !chosen && !noSizes ? msg('chooseSize') : (t.buyBtnText || 'Купить');
                 return `
                 <div class="product-card${oos ? ' out-of-stock' : ''}">
-                    <div class="product-img-container" ontouchstart="handleTouchStart(event)" ontouchend="handleTouchEnd(event, ${p.id})">
+                    <div class="product-img-container" ontouchstart="handleTouchStart(event)" ontouchend="handleTouchEnd(event, ${jsNum(p.id)})">
                         ${oos ? '<span class="stock-badge">' + esc(msg('outOfStock')) + '</span>' : ''}
                         <img id="prod-img-${p.id}" src="${esc(safeImg(imgs[cur]))}" class="product-img" alt="${esc(getLocalized(p.name))}" onerror="this.onerror=null;this.src='${FALLBACK_IMG}'">
                         ${multi ? `
-                            <button type="button" class="slider-btn prev" onclick="slideProduct(${p.id}, -1)">❮</button>
-                            <button type="button" class="slider-btn next" onclick="slideProduct(${p.id}, 1)">❯</button>
-                            <div class="slider-dots">${imgs.map((_, i) => `<span id="prod-dot-${p.id}-${i}" class="slider-dot ${i === cur ? 'active' : ''}" onclick="setProductSlide(${p.id}, ${i})"></span>`).join('')}</div>` : ''}
+                            <button type="button" class="slider-btn prev" onclick="slideProduct(${jsNum(p.id)}, -1)">❮</button>
+                            <button type="button" class="slider-btn next" onclick="slideProduct(${jsNum(p.id)}, 1)">❯</button>
+                            <div class="slider-dots">${imgs.map((_, i) => `<span id="prod-dot-${p.id}-${i}" class="slider-dot ${i === cur ? 'active' : ''}" onclick="setProductSlide(${jsNum(p.id)}, ${i})"></span>`).join('')}</div>` : ''}
                     </div>
                     <div class="product-info">
                         <div class="product-title">${esc(getLocalized(p.name))}</div>
@@ -4056,7 +4075,7 @@
                         ${needSize ? sizePickerHtml(p, chosen) : ''}
                         <div class="product-footer">
                             <div class="product-price">${esc(p.price)} ₾</div>
-                            <button type="button" id="buy-btn-${p.id}" class="btn${needSize && !chosen && !noSizes && !oos ? ' btn-choose-size' : ''}"${oos || noSizes ? ' disabled aria-disabled="true" title="' + esc(msg(oos ? 'outOfStock' : 'sizesNoneAvail')) + '"' : ''} onclick="addToCart(${p.id})">${esc(buyLabel)}</button>
+                            <button type="button" id="buy-btn-${p.id}" class="btn${needSize && !chosen && !noSizes && !oos ? ' btn-choose-size' : ''}"${oos || noSizes ? ' disabled aria-disabled="true" title="' + esc(msg(oos ? 'outOfStock' : 'sizesNoneAvail')) + '"' : ''} onclick="addToCart(${jsNum(p.id)})">${esc(buyLabel)}</button>
                         </div>
                     </div>
                 </div>`;
@@ -4114,8 +4133,8 @@
                         </div>
                     </div>
                     <div style="display:flex; gap:0.5rem;">
-                        <button type="button" class="btn btn-outline btn-sm" onclick="openProductModal(${p.id})">${esc(msg('edit'))}</button>
-                        <button type="button" class="btn btn-sm" style="background:#dc2626;" onclick="deleteProduct(${p.id})">${esc(msg('del'))}</button>
+                        <button type="button" class="btn btn-outline btn-sm" onclick="openProductModal(${jsNum(p.id)})">${esc(msg('edit'))}</button>
+                        <button type="button" class="btn btn-sm" style="background:#dc2626;" onclick="deleteProduct(${jsNum(p.id)})">${esc(msg('del'))}</button>
                     </div>
                 </div>`).join('');
 
@@ -4138,8 +4157,8 @@
                 <div class="admin-product-item">
                     <div><strong>${esc(r.author)}</strong> (${esc(r.rating)}⭐): ${esc(r.text)}</div>
                     <div style="display:flex; gap:0.5rem;">
-                        <button type="button" class="btn btn-sm" style="background:${r.approved ? '#6b7280' : '#d97706'};" onclick="toggleReview(${r.id})">${esc(r.approved ? msg('hide') : msg('approve'))}</button>
-                        <button type="button" class="btn btn-sm" style="background:#dc2626;" onclick="deleteReview(${r.id})">${esc(msg('del'))}</button>
+                        <button type="button" class="btn btn-sm" style="background:${r.approved ? '#6b7280' : '#d97706'};" onclick="toggleReview(${jsNum(r.id)})">${esc(r.approved ? msg('hide') : msg('approve'))}</button>
+                        <button type="button" class="btn btn-sm" style="background:#dc2626;" onclick="deleteReview(${jsNum(r.id)})">${esc(msg('del'))}</button>
                     </div>
                 </div>`).join('');
             renderAdminChats();
@@ -4228,7 +4247,7 @@
                     const preview = lastMsg ? lastMsg.text : '';
                     const hrsLeft = Math.max(1, Math.ceil((CHAT_TTL_MS - (now - (Number(s.lastActivityAt) || now))) / 3600000));
                     return `
-                    <div class="chat-session-card ${isActive ? 'active' : ''} ${isHigh ? 'is-important' : 'is-less-important'}" onclick="selectAdminChatSession('${esc(s.id)}')">
+                    <div class="chat-session-card ${isActive ? 'active' : ''} ${isHigh ? 'is-important' : 'is-less-important'}" onclick="selectAdminChatSession(${jsArg(s.id)})">
                         <div class="chat-session-top">
                             <span class="chat-session-name">${esc(title)}</span>
                             <span class="priority-badge ${isHigh ? 'priority-high' : 'priority-normal'}">${isHigh ? '🔴' : '🟡'}</span>

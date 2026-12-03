@@ -42,7 +42,7 @@ function makePrivateStore(db, { onChange = () => {} } = {}) {
     if (!row) return { version: 0, updatedAt: null, doc: { admins: [], settings: {} } };
     let doc;
     try { doc = JSON.parse(row.doc); } catch (e) { doc = {}; }
-    return { version: row.version, updatedAt: row.updated_at, doc: { admins: Array.isArray(doc.admins) ? doc.admins : [], settings: doc.settings && typeof doc.settings === 'object' ? doc.settings : {} } };
+    return { version: row.version, updatedAt: row.updated_at, doc: { admins: Array.isArray(doc.admins) ? doc.admins : [], settings: doc.settings && typeof doc.settings === 'object' ? doc.settings : {}, ...(doc.seeded === true ? { seeded: true } : {}) } };
   }
 
   // Запись: одна транзакция + проверочное чтение — изменение именно в базе, а не во временной памяти
@@ -74,7 +74,7 @@ function makePrivateStore(db, { onChange = () => {} } = {}) {
     const cur = load();
     const settings = {};
     for (const k of SETTING_KEYS) settings[k] = cleanSetting(k, cur.doc.settings[k]);
-    return { v: cur.version, updatedAt: cur.updatedAt, admins: cur.doc.admins.map(publicAdmin), settings };
+    return { v: cur.version, updatedAt: cur.updatedAt, admins: cur.doc.admins.map(publicAdmin), settings, ...(cur.doc.seeded ? { seeded: true } : {}) };
   }
 
   function cleanAdmin(raw, prev, pins) {
@@ -112,7 +112,8 @@ function makePrivateStore(db, { onChange = () => {} } = {}) {
   /** Первый перенос из браузера главного администратора — только если в базе ещё нет администраторов */
   function migrate(body) {
     const cur = load();
-    if (cur.doc.admins.length) throw new HttpError(409, 'already_initialized', 'Администраторы уже хранятся на сервере');
+    // Стартовые администраторы (PIN по умолчанию), созданные сервером, можно один раз заменить своими из браузера
+    if (cur.doc.admins.length && !cur.doc.seeded) throw new HttpError(409, 'already_initialized', 'Администраторы уже хранятся на сервере');
     const b = body && typeof body === 'object' ? body : {};
     const pins = new Set();
     const admins = (Array.isArray(b.admins) ? b.admins : []).slice(0, MAX_ADMINS).map(a => cleanAdmin(a, null, pins));
@@ -161,19 +162,43 @@ function makePrivateStore(db, { onChange = () => {} } = {}) {
     for (const a of admins) {
       // проверяем всех (а не до первого совпадения), чтобы время ответа не подсказывало, есть ли такой PIN
       const pinOk = PIN_RE.test(entered) && a.pinHash && crypto.timingSafeEqual(Buffer.from(hashPin(entered, a.pinSalt), 'hex'), Buffer.from(a.pinHash, 'hex'));
-      if (!found && (pinOk || (a.email && a.email === entered))) found = a;
+      // Вход по email — как раньше, кроме адресов-заглушек @example.com: они видны в коде страницы всем
+      const emailOk = a.email && a.email === entered && !/@example\.(com|org|net)$/.test(a.email);
+      if (!found && (pinOk || emailOk)) found = a;
     }
     return found ? publicAdmin(found) : null;
   }
 
   const isEmpty = () => !load().doc.admins.length;
+
+  /**
+   * Первый запуск сервера: стартовые администраторы (PIN 7777 / 8888) сразу хранятся в базе в виде хэшей.
+   * Так PIN-коды не нужно держать открытым текстом в коде страницы, а вход по PIN всегда проверяет сервер.
+   * Ничего не делает, если администраторы уже есть.
+   */
+  function seedDefaults(list) {
+    const cur = load();
+    if (cur.doc.admins.length) return false;
+    const pins = new Set();
+    const admins = (Array.isArray(list) ? list : []).slice(0, MAX_ADMINS).map(a => cleanAdmin(a, null, pins));
+    if (!admins.length) return false;
+    validateAll(admins);
+    save({ admins, settings: cur.doc.settings, seeded: true }, cur.version);
+    return true;
+  }
   /** Telegram из админки (используется сервером, если не заданы переменные TELEGRAM_*) */
   function telegram() {
     const s = load().doc.settings;
     return { token: cleanSetting('tgToken', s.tgToken), chatId: cleanSetting('tgChatId', s.tgChatId), alerts: s.tgAlerts === true };
   }
 
-  return { view, migrate, applyOps, verifyLogin, isEmpty, telegram, version: () => load().version };
+  return { view, migrate, applyOps, verifyLogin, isEmpty, seedDefaults, telegram, version: () => load().version };
 }
 
-module.exports = { makePrivateStore, SETTING_KEYS };
+// Стартовые администраторы — как в EMBEDDED_DEFAULT_STATE страницы (там PIN-коды больше не хранятся)
+const DEFAULT_ADMINS = [
+  { id: 1, name: 'მთავარი ადმინისტრატორი', email: 'admin@example.com', pin: '7777', role: 'super', canManageAdmins: true, canEditProducts: true, canManageReviews: true, canManageSettings: true },
+  { id: 2, name: 'მენეჯერი', email: 'manager@example.com', pin: '8888', role: 'junior', canManageAdmins: false, canEditProducts: true, canManageReviews: true, canManageSettings: false }
+];
+
+module.exports = { makePrivateStore, SETTING_KEYS, DEFAULT_ADMINS };

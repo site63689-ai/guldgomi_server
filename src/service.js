@@ -81,7 +81,8 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     insertMessage: db.prepare('INSERT INTO messages (created_at, text, lang, category, priority) VALUES (?, ?, ?, ?, ?)'),
     allMessages: db.prepare('SELECT * FROM messages ORDER BY id DESC LIMIT 500'),
     allOrders: db.prepare('SELECT * FROM orders ORDER BY created_at DESC LIMIT 500'),
-    insertEvent: db.prepare('INSERT INTO payment_events (created_at, provider, payload) VALUES (?, ?, ?)')
+    insertEvent: db.prepare('INSERT INTO payment_events (created_at, provider, payload) VALUES (?, ?, ?)'),
+    pruneEvents: db.prepare('DELETE FROM payment_events WHERE id NOT IN (SELECT id FROM payment_events ORDER BY id DESC LIMIT 5000)')
   };
 
   const parseItems = o => ({ ...o, items: JSON.parse(o.items_json) });
@@ -184,14 +185,28 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     return { name, phone, address, items: merged, method, lang, expectedTotal };
   }
 
+  function methodDisabledByAdmin(method, s) {
+    if (ONLINE_METHODS.includes(method)) return s.showPayCard === false || !!(s.payGateways && typeof s.payGateways === 'object' && s.payGateways[method] === false);
+    if (method === 'courier') return s.showPayCourier === false;
+    if (method === 'cash') return s.showPayCash === false;
+    return false;
+  }
+
   async function createOrder(body) {
     const v = validateOrderInput(body);
 
     // Наличие по живым данным админки (то же, что видит витрина); если облако недоступно — по каталогу сервера
     let liveProducts = null;
+    let liveSettings = null;
     if (live && typeof live.getState === 'function') {
-      try { const st = await live.getState(); if (st && Array.isArray(st.products)) liveProducts = new Map(st.products.map(p => [Number(p && p.id), p])); } catch (e) { /* без облака */ }
+      try {
+        const st = await live.getState();
+        if (st && Array.isArray(st.products)) liveProducts = new Map(st.products.map(p => [Number(p && p.id), p]));
+        if (st && st.settings && typeof st.settings === 'object') liveSettings = st.settings;
+      } catch (e) { /* без облака */ }
     }
+    // Способ оплаты, выключенный админом, нельзя использовать и прямым запросом к API (в обход корзины)
+    if (liveSettings && methodDisabledByAdmin(v.method, liveSettings)) throw new HttpError(400, 'method_unavailable', 'This payment method is not available');
 
     // Цены и названия — только из базы
     const items = [];
@@ -336,16 +351,27 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
   function applyBankStatus(order, info) {
     const now = nowIso();
     if (info.status === 'paid') {
+      // Платёж в банке должен относиться именно к этому заказу (банк возвращает наш номер заказа)
+      const extId = info.externalOrderId == null ? '' : String(info.externalOrderId);
+      if (extId && extId !== order.id) {
+        const from = order.status === 'failed' ? 'failed' : 'pending_payment';
+        const changed = q.transition.run('review', now, null, 'Order id mismatch: bank=' + clean(extId, 40), order.id, from).changes;
+        if (changed) { addEvent(order.id, 'review', { bankOrder: clean(extId, 40) }); telegram.mismatch(order, 'order ' + clean(extId, 40)); }
+        return 'review';
+      }
+      // Оплата пришла уже после того, как заказ был помечен «не оплачен» (сессия истекла, а банк всё же списал деньги):
+      // такой платёж нельзя потерять — заказ переводится в «оплачен» (или «проверить», если сумма не совпала)
+      const from = order.status === 'failed' ? 'failed' : 'pending_payment';
       const amountOk = info.amountTetri === order.total_tetri && (!info.currency || info.currency === 'GEL');
       if (!amountOk) {
-        const changed = q.transition.run('review', now, null, 'Amount mismatch: bank=' + info.amountTetri + ' ' + info.currency, order.id, 'pending_payment').changes;
+        const changed = q.transition.run('review', now, null, 'Amount mismatch: bank=' + info.amountTetri + ' ' + info.currency, order.id, from).changes;
         if (changed) { addEvent(order.id, 'review', { bank: info.amountTetri }); telegram.mismatch(order, `${(info.amountTetri / 100).toFixed(2)} ${info.currency || ''}`); }
         return 'review';
       }
       // переход выполняется ровно один раз — повторный webhook не даст второго уведомления
-      const changed = q.transition.run('paid', now, now, null, order.id, 'pending_payment').changes;
+      const changed = q.transition.run('paid', now, now, null, order.id, from).changes;
       if (changed) {
-        addEvent(order.id, 'paid', { provider: order.provider });
+        addEvent(order.id, 'paid', { provider: order.provider, ...(from === 'failed' ? { late: true } : {}) });
         const fresh = q.orderById.get(order.id);
         telegram.paid(parseItems(fresh));
         // Оплата пришла уже после отмены заказа покупателем — деньги нужно вернуть
@@ -373,11 +399,13 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     const provider = payments.get(providerName);
     if (!provider || !provider.enabled) throw new HttpError(404, 'not_found');
     const evt = provider.parseWebhook(rawBody, headers, ip);
-    q.insertEvent.run(nowIso(), providerName, rawBody.toString('utf8').slice(0, 4000));
     if (!evt.signatureOk) {
       console.warn(`[${providerName}] webhook rejected: bad signature/ip`);
       throw new HttpError(401, 'bad_signature');
     }
+    // В журнал попадают только проверенные (подписанные банком) уведомления: чужие запросы не засоряют базу
+    q.insertEvent.run(nowIso(), providerName, rawBody.toString('utf8').slice(0, 4000));
+    try { q.pruneEvents.run(); } catch (e) { /* журнал необязателен */ }
     if (evt.ignored) return { ok: true, ignored: true };
     if (!evt.paymentId) throw new HttpError(400, 'no_payment_id');
     const order = q.orderByProvider.get(providerName, evt.paymentId);
