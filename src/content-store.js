@@ -14,7 +14,7 @@
  */
 const { HttpError, nowIso } = require('./util');
 const { upsertProducts } = require('./seed');
-const { cleanSizes } = require('./sizes');
+const { cleanSizes, cleanSizesEnabled, cleanSizeGrids } = require('./sizes');
 
 const SECTIONS = ['products', 'settings', 'story', 'reviews'];
 const STAFF_SECTIONS = ['products', 'reviews']; // младшие администраторы: товары и отзывы, как в их вкладках
@@ -72,7 +72,10 @@ const SETTING_RULES = {
   payGateways: v => { const o = v && typeof v === 'object' ? v : {}; const r = {}; ['tbc', 'bog', 'stripe'].forEach(k => { if (k in o) r[k] = o[k] !== false; }); return r; },
   bannerDesc: v => langObj(v, 2000),
   delZone: v => langObj(v, 2000),
-  delPrice: v => langObj(v, 2000)
+  delPrice: v => langObj(v, 2000),
+  // Размеры: выбор размера включается для всего магазина; сетки — одежда, обувь или обе
+  sizesEnabled: cleanSizesEnabled,
+  sizeGrids: cleanSizeGrids
 };
 const PUBLIC_SETTING_KEYS = Object.keys(SETTING_RULES);
 
