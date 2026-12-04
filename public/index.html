@@ -300,8 +300,6 @@
         .size-chip { min-width: 2.5rem; padding: 0.32rem 0.6rem; border: 1.5px solid var(--border); background: #fff; border-radius: 0.55rem; font-weight: 700; font-size: 0.85rem; cursor: pointer; color: var(--text-main); font-family: inherit; line-height: 1.2; }
         .size-chip:hover { border-color: var(--primary); }
         .size-chip.selected { border-color: var(--primary); background: var(--primary); color: #fff; }
-        .size-chip.off, .size-chip.off:hover { opacity: 0.42; text-decoration: line-through; cursor: not-allowed; border-style: dashed; border-color: var(--border); background: #fff; color: inherit; }
-        .size-admin-note { font-size: 0.8rem; color: var(--text-light); margin-top: 0.35rem; }
         .size-picker.need-size .size-chip { border-color: #dc2626; animation: sizePulse 0.45s ease 2; }
         @keyframes sizePulse { 50% { transform: scale(1.08); } }
         .size-picker.empty { font-size: 0.85rem; color: #b91c1c; font-weight: 700; }
@@ -697,22 +695,6 @@
                         <small style="color: var(--text-light);" id="adminCardHint">კალათაში გადარიცხვისთვის გამოიყენება რეკვიზიტები „გადახდა და API“ ჩანართიდან (ინახება სერვერზე).</small>
                     </div>
 
-                    <div class="form-group size-admin" id="sizeSettingsBox">
-                        <label class="checkbox-group" for="toggleSizesEnabled">
-                            <input type="checkbox" id="toggleSizesEnabled" onchange="byId('sizeGridsRow').style.display = this.checked ? '' : 'none'">
-                            <span id="labelToggleSizes">📏 ზომის არჩევის ჩართვა</span>
-                        </label>
-                        <div id="sizeGridsRow" style="display:none;">
-                            <label for="settingSizeGrids" id="labelSizeGridsMode">ზომების ბადე</label>
-                            <select id="settingSizeGrids">
-                                <option value="both" id="optSizeGridsBoth">ტანსაცმელი და ფეხსაცმელი</option>
-                                <option value="clothing" id="optSizeGridsClothing">მხოლოდ ტანსაცმელი</option>
-                                <option value="shoes" id="optSizeGridsShoes">მხოლოდ ფეხსაცმელი</option>
-                            </select>
-                        </div>
-                        <small style="color: var(--text-light);" id="sizesSettingHint">გამორთულ მდგომარეობაში მაღაზია მუშაობს ზომების გარეშე.</small>
-                    </div>
-
                     <div class="instruction-card"><h5 id="labelPins">🔑 ადმინისტრატორთა PIN-კოდები</h5><p id="pinsHint">PIN-კოდები ინდივიდუალურია და იმართება „ადმინისტრატორის როლები“ ჩანართში.</p></div>
                     <button type="button" class="btn" onclick="saveSettings()" style="width:100%; margin-top:1rem; padding: 0.9rem;" id="btnSaveSettings">ზოგადი პარამეტრების შენახვა</button>
                 </div>
@@ -925,16 +907,6 @@
                 <input type="checkbox" id="prodInStock" checked>
                 <span id="labelProdInStock">✅ მარაგშია (მოხსენით მონიშვნა, თუ პროდუქტი მარაგში არ არის)</span>
             </label>
-            <div class="form-group size-admin" id="prodSizeBox" style="display:none;">
-                <label id="labelSizeGrid">📏 ზომების ბადე</label>
-                <div class="size-type-row">
-                    <label class="size-radio"><input type="radio" name="prodSizeType" value="none" onchange="renderAdminSizeGrid()"> <span id="labelSizeNone">ზომების გარეშე</span></label>
-                    <label class="size-radio" id="prodSizeOptClothing"><input type="radio" name="prodSizeType" value="clothing" onchange="renderAdminSizeGrid()"> <span id="labelSizeClothing">ტანსაცმლის ზომები</span></label>
-                    <label class="size-radio" id="prodSizeOptShoes"><input type="radio" name="prodSizeType" value="shoes" onchange="renderAdminSizeGrid()"> <span id="labelSizeShoes">ფეხსაცმლის ზომები</span></label>
-                </div>
-                <div id="prodSizeGrid" class="size-grid" style="display:none;"></div>
-                <div class="size-admin-note" id="prodSizesHint">მონიშნეთ მარაგში არსებული ზომები.</div>
-            </div>
 
             <div class="form-group lang-fields"><label id="labelProdDescModal">აღწერა</label><textarea id="prodDescRu" rows="2" placeholder="RU"></textarea><textarea id="prodDescKa" rows="2" placeholder="KA"></textarea><textarea id="prodDescEn" rows="2" placeholder="EN"></textarea></div>
             <div class="form-group">
@@ -1342,7 +1314,8 @@
             if (!Array.isArray(s.products)) s.products = [];
             s.products.forEach(p => { p.name = toLangObj(p.name); p.desc = toLangObj(p.desc); if (!Array.isArray(p.images)) p.images = []; p.inStock = p.inStock !== false;
                 // размерная сетка: тип и отмеченные размеры (старые товары — «Без размеров»)
-                Object.assign(p, cleanClientSizes(p.sizeType, p.sizes));
+                p.sizeType = 'none';
+                p.sizes = [];
             });
             if (!Array.isArray(s.reviews)) s.reviews = [];
             if (!Array.isArray(s.messages)) s.messages = [];
@@ -1379,28 +1352,8 @@
         }
 
         // Размерные сетки (совпадают с сервером: src/sizes.js)
-        const SIZE_GRIDS = { clothing: ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL', '4XL', 'One Size'], shoes: ['35', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46'] };
-        const SIZE_ALIASES = { '3XL': 'XXXL', 'XXXXL': '4XL', 'ONESIZE': 'One Size', 'ONE SIZE': 'One Size', 'OS': 'One Size' };
-        function canonClientSize(v) {
-            const s = String(v == null ? '' : v).trim().replace(/\s+/g, ' ').toUpperCase();
-            const all = SIZE_GRIDS.clothing.concat(SIZE_GRIDS.shoes);
-            return all.find(x => x.toUpperCase() === s) || SIZE_ALIASES[s] || SIZE_ALIASES[s.replace(/ /g, '')] || '';
-        }
-        function cleanClientSizes(type, sizes) {
-            const sizeType = SIZE_GRIDS[type] ? type : 'none';
-            if (sizeType === 'none') return { sizeType, sizes: [] };
-            const want = new Set((Array.isArray(sizes) ? sizes : []).map(canonClientSize).filter(Boolean));
-            return { sizeType, sizes: SIZE_GRIDS[sizeType].filter(x => want.has(x)) };
-        }
-        // Какие сетки разрешены в магазине: 'clothing' | 'shoes' | 'both'
-        function sizeGridMode() { const m = ((typeof state !== 'undefined' && state && state.settings) || {}).sizeGrids; return m === 'clothing' || m === 'shoes' ? m : 'both'; }
-        // Выбор размера включается в настройках магазина (по умолчанию выключен — магазин работает как раньше)
-        function sizesOn() { return !!(typeof state !== 'undefined' && state && state.settings && state.settings.sizesEnabled === true); }
-        function hasSizes(p) {
-            if (!sizesOn() || !p || (p.sizeType !== 'clothing' && p.sizeType !== 'shoes')) return false;
-            const m = sizeGridMode();
-            return m === 'both' || m === p.sizeType;
-        }
+        const SIZE_GRIDS = { clothing: ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL'], shoes: ['36', '37', '38', '39', '40', '41', '42', '43', '44', '45'] };
+        const hasSizes = () => false; // в этой версии сайта размеров нет: товары заказываются без выбора размера
         const selectedSizes = {}; // выбранный покупателем размер на карточке: только в памяти страницы
         function itemTitle(i) { return getLocalized(i.name) + (i.size ? ' — ' + msg('sizeWord') + ' ' + i.size : ''); }
         function itemTitleHtml(i) { return esc(getLocalized(i.name)) + (i.size ? ' <strong>(' + esc(msg('sizeWord')) + ' ' + esc(i.size) + ')</strong>' : ''); }
@@ -1409,7 +1362,7 @@
 
         /* ---------- центральная база: каталог, цены, наличие, настройки, обложка и отзывы — только с сервера ---------- */
         // Ключи настроек, которые общие для всех покупателей (хранятся на сервере). Остальные (Telegram, IBAN из «Настроек») — только на этом устройстве
-        const PUBLIC_SETTING_KEYS = ['siteName', 'logo', 'phone', 'email', 'showDelivery', 'showPayCard', 'showPayCourier', 'showPayCash', 'gateway', 'payGateways', 'bannerDesc', 'delZone', 'delPrice', 'sizesEnabled', 'sizeGrids'];
+        const PUBLIC_SETTING_KEYS = ['siteName', 'logo', 'phone', 'email', 'showDelivery', 'showPayCard', 'showPayCourier', 'showPayCash', 'gateway', 'payGateways', 'bannerDesc', 'delZone', 'delPrice'];
         let SERVER_MODE = false, stateVersion = 0, serverContent = null;
         const cloneJ = x => JSON.parse(JSON.stringify(x == null ? null : x));
         function extractContent(st) {
@@ -2226,18 +2179,6 @@
             cartSizeProblem: 'პროდუქტს „{name}“ არ აქვს არჩეული ზომა ან ზომა ამოიწურა. წაშალეთ კალათიდან და დაამატეთ ხელახლა, ზომის არჩევით.',
             cartSizeProblemGeneric: 'ერთ-ერთი პროდუქტის არჩეული ზომა აღარ არის ხელმისაწვდომი. შეამოწმეთ კალათა და აირჩიეთ ზომა ხელახლა.'
         });
-        Object.assign(MSG.ru, { sizeOff: 'нет в наличии' });
-        Object.assign(MSG.en, { sizeOff: 'out of stock' });
-        Object.assign(MSG.ka, { sizeOff: 'მარაგში არ არის', sizesNone: 'ზომები არ არის მონიშნული', sizesAll: '✓ ყველა / მოხსნა' });
-        Object.assign(TRANSLATIONS.ru, { labelToggleSizes: '📏 Включить выбор размеров', labelSizeGridsMode: 'Размерная сетка магазина',
-            optSizeGridsBoth: 'Одежда и обувь (у каждого товара — своя)', optSizeGridsClothing: 'Только одежда (XXS–XXXL, One Size)', optSizeGridsShoes: 'Только обувь (EU 35–46)',
-            sizesSettingHint: 'Пока выключено, магазин работает без размеров. Размеры в наличии отмечаются галочками в карточке каждого товара.' });
-        Object.assign(TRANSLATIONS.en, { labelToggleSizes: '📏 Enable size selection', labelSizeGridsMode: 'Store size grid',
-            optSizeGridsBoth: 'Clothing and shoes (set per product)', optSizeGridsClothing: 'Clothing only (XXS–XXXL, One Size)', optSizeGridsShoes: 'Shoes only (EU 35–46)',
-            sizesSettingHint: 'While off, the store works without sizes. Tick the sizes in stock on each product card.' });
-        Object.assign(TRANSLATIONS.ka, { labelToggleSizes: '📏 ზომის არჩევის ჩართვა', labelSizeGridsMode: 'მაღაზიის ზომების ბადე',
-            optSizeGridsBoth: 'ტანსაცმელი და ფეხსაცმელი (თითოეულ პროდუქტს თავისი)', optSizeGridsClothing: 'მხოლოდ ტანსაცმელი (XXS–XXXL, One Size)', optSizeGridsShoes: 'მხოლოდ ფეხსაცმელი (EU 35–46)',
-            sizesSettingHint: 'გამორთულ მდგომარეობაში მაღაზია მუშაობს ზომების გარეშე. მარაგში არსებული ზომები მოინიშნება თითოეული პროდუქტის ბარათში.' });
         Object.assign(TRANSLATIONS.ru, { labelSizeGrid: '📏 Размерная сетка', labelSizeNone: 'Без размеров', labelSizeClothing: 'Размеры одежды', labelSizeShoes: 'Размеры обуви',
             prodSizesHint: 'Отметьте галочками размеры, которые есть в наличии. Покупатель увидит и сможет выбрать только их.' });
         Object.assign(TRANSLATIONS.en, { labelSizeGrid: '📏 Size grid', labelSizeNone: 'No sizes', labelSizeClothing: 'Clothing sizes', labelSizeShoes: 'Shoe sizes',
@@ -2831,11 +2772,8 @@
         function persistCart() { try { localStorage.setItem(CART_KEY, JSON.stringify(cart)); } catch (e) {} }
         function sizePickerHtml(p, chosen) {
             if (!p.sizes.length) return '<div class="size-picker empty" id="size-picker-' + p.id + '">' + esc(msg('sizesNoneAvail')) + '</div>';
-            const grid = SIZE_GRIDS[p.sizeType] || p.sizes;
             return '<div class="size-picker" id="size-picker-' + p.id + '" role="group" aria-label="' + esc(msg('sizeLabel')) + '"><span class="size-picker-label">' + esc(msg('sizeLabel')) + '</span>' +
-                grid.map(sz => p.sizes.includes(sz)
-                    ? '<button type="button" class="size-chip' + (sz === chosen ? ' selected' : '') + '" data-size="' + esc(sz) + '" aria-pressed="' + (sz === chosen) + '" onclick="selectSize(' + jsNum(p.id) + ', ' + jsArg(sz) + ')">' + esc(sz) + '</button>'
-                    : '<button type="button" class="size-chip off" disabled aria-disabled="true" title="' + esc(sz + ' — ' + msg('sizeOff')) + '" aria-label="' + esc(sz + ' — ' + msg('sizeOff')) + '">' + esc(sz) + '</button>').join('') + '</div>';
+                p.sizes.map(sz => '<button type="button" class="size-chip' + (sz === chosen ? ' selected' : '') + '" data-size="' + esc(sz) + '" aria-pressed="' + (sz === chosen) + '" onclick="selectSize(' + p.id + ', \'' + esc(sz) + '\')">' + esc(sz) + '</button>').join('') + '</div>';
         }
         // Выбор размера: меняем только кнопки этой карточки, без перерисовки витрины
         function selectSize(productId, size) {
@@ -4163,9 +4101,6 @@
             byId('settingPhone').value = s.phone || '';
             byId('settingEmail').value = s.email || '';
             byId('settingAdminCard').value = s.adminCard || '';
-            byId('toggleSizesEnabled').checked = s.sizesEnabled === true;
-            byId('settingSizeGrids').value = sizeGridMode();
-            byId('sizeGridsRow').style.display = s.sizesEnabled === true ? '' : 'none';
             fillTelegramFields();
             byId('toggleShowDelivery').checked = s.showDelivery !== false;
             [['editBannerDesc', 'bannerDesc'], ['editDelZone', 'delZone'], ['editDelPrice', 'delPrice']].forEach(([id, key]) => {
@@ -4380,49 +4315,10 @@
             byId('prodInStock').checked = p ? p.inStock !== false : true; // новый товар — «В наличии» по умолчанию
             currentModalImages = p ? [...p.images] : [];
             renderGalleryGrid('product');
-            openAdminSizes(p);
         }
         function closeProductModal() { byId('productModal').style.display = 'none'; }
 
-        // Размеры в карточке товара (админ): тип сетки + галочки «в наличии». Снятая галочка = «нет в наличии».
-        let modalSizeOrig = { sizeType: 'none', sizes: [] }, modalSizeChecked = new Set();
-        function openAdminSizes(p) {
-            modalSizeOrig = cleanClientSizes(p && p.sizeType, p && p.sizes);
-            modalSizeChecked = new Set(modalSizeOrig.sizes);
-            const box = byId('prodSizeBox');
-            box.style.display = sizesOn() ? '' : 'none';
-            const m = sizeGridMode();
-            // сетка, выключенная в настройках, скрыта (кроме уже выбранной у этого товара — чтобы не потерять её незаметно)
-            byId('prodSizeOptClothing').style.display = m !== 'shoes' || modalSizeOrig.sizeType === 'clothing' ? '' : 'none';
-            byId('prodSizeOptShoes').style.display = m !== 'clothing' || modalSizeOrig.sizeType === 'shoes' ? '' : 'none';
-            let type = modalSizeOrig.sizeType;
-            if (!p && type === 'none' && sizesOn()) type = m === 'shoes' ? 'shoes' : 'clothing'; // новый товар — сразу сетка магазина
-            if (!p && type !== 'none') SIZE_GRIDS[type].forEach(s => modalSizeChecked.add(s)); // новый товар: все размеры отмечены
-            document.querySelectorAll('input[name="prodSizeType"]').forEach(r => { r.checked = r.value === type; });
-            renderAdminSizeGrid();
-        }
-        function adminSizeType() { const r = document.querySelector('input[name="prodSizeType"]:checked'); return r && SIZE_GRIDS[r.value] ? r.value : 'none'; }
-        function renderAdminSizeGrid() {
-            const type = adminSizeType();
-            const grid = byId('prodSizeGrid');
-            if (type === 'none') { grid.style.display = 'none'; grid.innerHTML = ''; return; }
-            grid.style.display = '';
-            grid.innerHTML = SIZE_GRIDS[type].map(sz => '<label class="size-check"><input type="checkbox" value="' + esc(sz) + '"' + (modalSizeChecked.has(sz) ? ' checked' : '') + ' onchange="toggleAdminSize(this)"> ' + esc(sz) + '</label>').join('') +
-                '<button type="button" class="btn btn-outline size-all" onclick="toggleAllAdminSizes()">' + esc(msg('sizesAll')) + '</button>';
-        }
-        function toggleAdminSize(cb) { if (cb.checked) modalSizeChecked.add(cb.value); else modalSizeChecked.delete(cb.value); }
-        function toggleAllAdminSizes() {
-            const type = adminSizeType(); if (type === 'none') return;
-            const all = SIZE_GRIDS[type].every(s => modalSizeChecked.has(s));
-            SIZE_GRIDS[type].forEach(s => { if (all) modalSizeChecked.delete(s); else modalSizeChecked.add(s); });
-            renderAdminSizeGrid();
-        }
-        function readAdminSizes() {
-            // размеры выключены в настройках — сохраняем то, что уже было у товара (ничего не теряется)
-            if (byId('prodSizeBox').style.display === 'none') return cleanClientSizes(modalSizeOrig.sizeType, modalSizeOrig.sizes);
-            const type = adminSizeType();
-            return cleanClientSizes(type, [...modalSizeChecked]);
-        }
+        function readAdminSizes() { return { sizeType: 'none', sizes: [] }; }
 
         function saveProduct() {
             if (!requireAccess('productsTab')) return;
@@ -4486,8 +4382,6 @@
             s.phone = byId('settingPhone').value.trim();
             s.email = byId('settingEmail').value.trim();
             s.adminCard = byId('settingAdminCard').value.trim();
-            s.sizesEnabled = byId('toggleSizesEnabled').checked;
-            s.sizeGrids = ['clothing', 'shoes', 'both'].includes(byId('settingSizeGrids').value) ? byId('settingSizeGrids').value : 'both';
             saveData(); fillAdminForms(); alert(msg('saved'));
         }
 

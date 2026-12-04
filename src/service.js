@@ -8,7 +8,7 @@ const { HttpError, clean, digits, nowIso } = require('./util');
 const { analyzeMessage } = require('./analysis');
 const { upsertProducts } = require('./seed');
 const { makeBankTransfer } = require('./bank-transfer');
-const { cleanOrderSize, productHasSizes } = require('./sizes');
+const { cleanOrderSize } = require('./sizes');
 
 const LANGS = ['ru', 'ka', 'en'];
 const OFFLINE_METHODS = ['courier', 'cash'];
@@ -220,8 +220,7 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
       // Размер: у товара с размерной сеткой обязателен и должен быть среди отмеченных админом; у товара без сетки — не нужен
       let size = askedSize;
       if (lp) {
-        // размеры включены в настройках магазина, сетка товара разрешена и у товара выбрана одежда/обувь
-        const hasGrid = productHasSizes(lp, liveSettings);
+        const hasGrid = lp.sizeType === 'clothing' || lp.sizeType === 'shoes';
         if (hasGrid && !size) throw new HttpError(400, 'size_required', `Choose a size for product ${id}`);
         if (hasGrid && !(Array.isArray(lp.sizes) && lp.sizes.includes(size))) throw new HttpError(409, 'size_unavailable', `Size ${size} of product ${id} is not available`);
         if (!hasGrid) size = '';
