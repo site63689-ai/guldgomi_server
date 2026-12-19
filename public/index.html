@@ -300,6 +300,14 @@
         .size-chip { min-width: 2.5rem; padding: 0.32rem 0.6rem; border: 1.5px solid var(--border); background: #fff; border-radius: 0.55rem; font-weight: 700; font-size: 0.85rem; cursor: pointer; color: var(--text-main); font-family: inherit; line-height: 1.2; }
         .size-chip:hover { border-color: var(--primary); }
         .size-chip.selected { border-color: var(--primary); background: var(--primary); color: #fff; }
+        .size-chip.off, .size-chip.off:hover { opacity: 0.42; text-decoration: line-through; cursor: not-allowed; border-style: dashed; border-color: var(--border); background: #fff; color: inherit; }
+        .gender-filter { display: flex; flex-wrap: wrap; gap: 0.45rem; margin: -0.25rem 0 1.25rem; }
+        .gender-filter .size-chip { padding: 0.42rem 0.9rem; }
+        .variant-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto auto; gap: 0.5rem; align-items: center; margin-bottom: 0.5rem; }
+        .variant-row input[type="text"], .variant-row input[type="number"] { width: 100%; }
+        .variant-row .checkbox-group { margin: 0; white-space: nowrap; }
+        @media (max-width: 520px) { .variant-row { grid-template-columns: 1fr 1fr; } }
+        .catalog-empty { grid-column: 1 / -1; text-align: center; color: var(--text-light); padding: 1.5rem; }
         .size-picker.need-size .size-chip { border-color: #dc2626; animation: sizePulse 0.45s ease 2; }
         @keyframes sizePulse { 50% { transform: scale(1.08); } }
         .size-picker.empty { font-size: 0.85rem; color: #b91c1c; font-weight: 700; }
@@ -499,6 +507,7 @@
             <div class="section-title">
                 <span id="catalogTitleText">პროდუქციის კატალოგი</span>
             </div>
+            <div id="genderFilter" class="gender-filter" role="group"></div>
             <div id="customerProducts" class="products-grid"></div>
         </div>
 
@@ -907,6 +916,21 @@
                 <input type="checkbox" id="prodInStock" checked>
                 <span id="labelProdInStock">✅ მარაგშია (მოხსენით მონიშვნა, თუ პროდუქტი მარაგში არ არის)</span>
             </label>
+            <div class="form-group">
+                <label for="prodGender" id="labelProdGender">სქესი</label>
+                <select id="prodGender">
+                    <option value="" id="optGenderNone">— არ არის მითითებული</option>
+                    <option value="male" id="optGenderMale">მამაკაცის</option>
+                    <option value="female" id="optGenderFemale">ქალის</option>
+                    <option value="unisex" id="optGenderUnisex">უნისექსი</option>
+                </select>
+            </div>
+            <div class="form-group" id="prodVariantsBox">
+                <label id="labelVariants">🧴 ვარიანტები (მოცულობა და ფასი)</label>
+                <div id="prodVariantRows"></div>
+                <button type="button" class="btn btn-outline" id="btnAddVariant" onclick="addVariantRow()">+ ვარიანტის დამატება</button>
+                <div class="size-admin-note" id="variantsHint" style="font-size:0.8rem; color:var(--text-light); margin-top:0.35rem;">თუ ვარიანტები დამატებულია, მყიდველი ირჩევს ვარიანტს და იხდის მის ფასს. ვარიანტების გარეშე პროდუქტი იყიდება ძირითადი ფასით.</div>
+            </div>
 
             <div class="form-group lang-fields"><label id="labelProdDescModal">აღწერა</label><textarea id="prodDescRu" rows="2" placeholder="RU"></textarea><textarea id="prodDescKa" rows="2" placeholder="KA"></textarea><textarea id="prodDescEn" rows="2" placeholder="EN"></textarea></div>
             <div class="form-group">
@@ -1316,6 +1340,9 @@
                 // размерная сетка: тип и отмеченные размеры (старые товары — «Без размеров»)
                 p.sizeType = 'none';
                 p.sizes = [];
+                // парфюмерия: пол и варианты (объём/цена/наличие); у старых товаров — без пола и без вариантов
+                p.gender = ['male', 'female', 'unisex'].includes(p.gender) ? p.gender : '';
+                p.variants = cleanClientVariants(p.variants);
             });
             if (!Array.isArray(s.reviews)) s.reviews = [];
             if (!Array.isArray(s.messages)) s.messages = [];
@@ -1355,8 +1382,40 @@
         const SIZE_GRIDS = { clothing: ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL'], shoes: ['36', '37', '38', '39', '40', '41', '42', '43', '44', '45'] };
         const hasSizes = () => false; // в этой версии сайта размеров нет: товары заказываются без выбора размера
         const selectedSizes = {}; // выбранный покупателем размер на карточке: только в памяти страницы
-        function itemTitle(i) { return getLocalized(i.name) + (i.size ? ' — ' + msg('sizeWord') + ' ' + i.size : ''); }
-        function itemTitleHtml(i) { return esc(getLocalized(i.name)) + (i.size ? ' <strong>(' + esc(msg('sizeWord')) + ' ' + esc(i.size) + ')</strong>' : ''); }
+        function itemTitle(i) { return getLocalized(i.name) + (i.variant ? ' — ' + i.variant : '') + (i.size ? ' — ' + msg('sizeWord') + ' ' + i.size : ''); }
+        function itemTitleHtml(i) { return esc(getLocalized(i.name)) + (i.variant ? ' <strong>(' + esc(i.variant) + ')</strong>' : '') + (i.size ? ' <strong>(' + esc(msg('sizeWord')) + ' ' + esc(i.size) + ')</strong>' : ''); }
+
+        /* ---------- варианты товара (объём/мл — своя цена и наличие) и пол ---------- */
+        // Те же правила, что на сервере (src/variants.js): цену заказа сервер всё равно берёт из своей базы
+        function cleanClientVariants(list) {
+            if (!Array.isArray(list)) return [];
+            const out = [], ids = new Set();
+            list.forEach(v => {
+                if (!v || typeof v !== 'object' || out.length >= 30) return;
+                const id = String(v.id == null ? '' : v.id).trim();
+                const label = String(v.label == null ? '' : v.label).replace(/[\u0000-\u001f\u007f<>"'`\\&]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+                const price = Number(v.price);
+                if (!/^[A-Za-z0-9_-]{1,32}$/.test(id) || ids.has(id) || !label || !isFinite(price) || price <= 0 || price > 100000) return;
+                ids.add(id);
+                out.push({ id, label, price: Math.round(price * 100) / 100, inStock: v.inStock !== false });
+            });
+            return out;
+        }
+        const hasVariants = p => !!(p && Array.isArray(p.variants) && p.variants.length);
+        const selectedVariants = {}; // выбранный покупателем вариант на карточке: только в памяти страницы
+        let currentGender = 'all';   // фильтр каталога: all | male | female | unisex
+        function variantOf(p, vid) { return hasVariants(p) ? (p.variants.find(v => v.id === vid) || null) : null; }
+        // Выбранный вариант; если не выбран или закончился — первый вариант в наличии
+        function currentVariant(p) {
+            if (!hasVariants(p)) return null;
+            let v = variantOf(p, selectedVariants[p.id]);
+            if (!v || !v.inStock) { v = p.variants.find(x => x.inStock) || null; if (v) selectedVariants[p.id] = v.id; else delete selectedVariants[p.id]; }
+            return v;
+        }
+        // Цена позиции корзины: строго цена выбранного варианта, без вариантов — цена товара
+        const linePrice = l => (l.variant ? l.variant.price : l.p.price);
+        const lineTetri = l => Math.round(Number(linePrice(l)) * 100) * l.qty;
+        const fmtPrice = n => String(Math.round(Number(n) * 100) / 100);
 
         let state = loadInitialState();
 
@@ -2179,6 +2238,43 @@
             cartSizeProblem: 'პროდუქტს „{name}“ არ აქვს არჩეული ზომა ან ზომა ამოიწურა. წაშალეთ კალათიდან და დაამატეთ ხელახლა, ზომის არჩევით.',
             cartSizeProblemGeneric: 'ერთ-ერთი პროდუქტის არჩეული ზომა აღარ არის ხელმისაწვდომი. შეამოწმეთ კალათა და აირჩიეთ ზომა ხელახლა.'
         });
+        // Варианты товара (объём и цена) и фильтр по полу
+        Object.assign(MSG.ka, {
+            variantLabel: 'მოცულობა:', variantGone: 'ვარიანტი მარაგში აღარ არის',
+            cartVariantProblem: 'პროდუქტის „{name}“ არჩეული ვარიანტი მარაგში აღარ არის. წაშალეთ კალათიდან და აირჩიეთ სხვა ვარიანტი.',
+            cartVariantProblemGeneric: 'ერთ-ერთი პროდუქტის არჩეული ვარიანტი აღარ არის ხელმისაწვდომი ან მისი ფასი შეიცვალა. შეამოწმეთ კალათა და აირჩიეთ ვარიანტი თავიდან.',
+            gender_all: 'ყველა', gender_male: 'მამაკაცის', gender_female: 'ქალის', gender_unisex: 'უნისექსი',
+            genderEmpty: 'ამ კატეგორიაში პროდუქტები ჯერ არ არის.',
+            variantLabelPh: 'მოცულობა, მაგ.: 50 მლ', variantPricePh: 'ფასი ₾', variantInStock: 'მარაგშია', variantRemove: 'წაშლა',
+            variantInvalid: 'შეავსეთ ყველა ვარიანტის მოცულობა და ფასი (0-ზე მეტი) ან წაშალეთ ცარიელი ხაზი.'
+        });
+        Object.assign(MSG.en, {
+            variantLabel: 'Volume:', variantGone: 'option sold out',
+            cartVariantProblem: 'The selected option of “{name}” is sold out. Remove it from the cart and choose another option.',
+            cartVariantProblemGeneric: 'The selected option of one of the products is no longer available or its price has changed. Check the cart and choose the option again.',
+            gender_all: 'All', gender_male: 'Men', gender_female: 'Women', gender_unisex: 'Unisex',
+            genderEmpty: 'There are no products in this category yet.',
+            variantLabelPh: 'Volume, e.g. 50 ml', variantPricePh: 'Price ₾', variantInStock: 'In stock', variantRemove: 'Delete',
+            variantInvalid: 'Fill in the volume and price (above 0) for every option, or delete the empty row.'
+        });
+        Object.assign(MSG.ru, {
+            variantLabel: 'Объём:', variantGone: 'вариант закончился',
+            cartVariantProblem: 'Выбранный вариант товара «{name}» закончился. Удалите его из корзины и выберите другой вариант.',
+            cartVariantProblemGeneric: 'Выбранный вариант одного из товаров больше недоступен или его цена изменилась. Проверьте корзину и выберите вариант заново.',
+            gender_all: 'Все', gender_male: 'Мужские', gender_female: 'Женские', gender_unisex: 'Унисекс',
+            genderEmpty: 'В этой категории пока нет товаров.',
+            variantLabelPh: 'Объём, например: 50 მლ', variantPricePh: 'Цена ₾', variantInStock: 'В наличии', variantRemove: 'Удалить',
+            variantInvalid: 'Заполните объём и цену (больше 0) у каждого варианта или удалите пустую строку.'
+        });
+        Object.assign(TRANSLATIONS.ka, { labelProdGender: 'სქესი', optGenderNone: '— არ არის მითითებული', optGenderMale: 'მამაკაცის', optGenderFemale: 'ქალის', optGenderUnisex: 'უნისექსი',
+            labelVariants: '🧴 ვარიანტები (მოცულობა და ფასი)', btnAddVariant: '+ ვარიანტის დამატება',
+            variantsHint: 'თუ ვარიანტები დამატებულია, მყიდველი ირჩევს ვარიანტს და იხდის მის ფასს. ვარიანტების გარეშე პროდუქტი იყიდება ძირითადი ფასით.' });
+        Object.assign(TRANSLATIONS.en, { labelProdGender: 'Gender', optGenderNone: '— not specified', optGenderMale: 'Men', optGenderFemale: 'Women', optGenderUnisex: 'Unisex',
+            labelVariants: '🧴 Options (volume and price)', btnAddVariant: '+ Add option',
+            variantsHint: 'If options are added, the customer chooses one and pays its price. Without options the product is sold at the base price.' });
+        Object.assign(TRANSLATIONS.ru, { labelProdGender: 'Пол', optGenderNone: '— не указан', optGenderMale: 'Мужской', optGenderFemale: 'Женский', optGenderUnisex: 'Унисекс',
+            labelVariants: '🧴 Варианты (объём и цена)', btnAddVariant: '+ Добавить вариант',
+            variantsHint: 'Если добавлены варианты, покупатель выбирает вариант и платит его цену. Без вариантов товар продаётся по основной цене.' });
         Object.assign(TRANSLATIONS.ru, { labelSizeGrid: '📏 Размерная сетка', labelSizeNone: 'Без размеров', labelSizeClothing: 'Размеры одежды', labelSizeShoes: 'Размеры обуви',
             prodSizesHint: 'Отметьте галочками размеры, которые есть в наличии. Покупатель увидит и сможет выбрать только их.' });
         Object.assign(TRANSLATIONS.en, { labelSizeGrid: '📏 Size grid', labelSizeNone: 'No sizes', labelSizeClothing: 'Clothing sizes', labelSizeShoes: 'Shoe sizes',
@@ -2776,6 +2872,29 @@
                 p.sizes.map(sz => '<button type="button" class="size-chip' + (sz === chosen ? ' selected' : '') + '" data-size="' + esc(sz) + '" aria-pressed="' + (sz === chosen) + '" onclick="selectSize(' + p.id + ', \'' + esc(sz) + '\')">' + esc(sz) + '</button>').join('') + '</div>';
         }
         // Выбор размера: меняем только кнопки этой карточки, без перерисовки витрины
+        function variantPickerHtml(p, chosen) {
+            return '<div class="size-picker variant-picker" id="variant-picker-' + p.id + '" role="group" aria-label="' + esc(msg('variantLabel')) + '"><span class="size-picker-label">' + esc(msg('variantLabel')) + '</span>' +
+                p.variants.map(v => v.inStock
+                    ? '<button type="button" class="size-chip' + (chosen && v.id === chosen.id ? ' selected' : '') + '" data-variant="' + esc(v.id) + '" aria-pressed="' + !!(chosen && v.id === chosen.id) + '" onclick="selectVariant(' + jsNum(p.id) + ', ' + jsArg(v.id) + ')">' + esc(v.label) + '</button>'
+                    : '<button type="button" class="size-chip off" disabled aria-disabled="true" title="' + esc(v.label + ' — ' + msg('outOfStock')) + '" aria-label="' + esc(v.label + ' — ' + msg('outOfStock')) + '">' + esc(v.label) + '</button>').join('') + '</div>';
+        }
+        // Выбор варианта: цена на карточке меняется сразу, без перерисовки каталога
+        function selectVariant(productId, vid) {
+            const p = state.products.find(x => x.id === productId);
+            const v = variantOf(p, vid);
+            if (!v || !v.inStock) return;
+            selectedVariants[productId] = v.id;
+            const box = byId('variant-picker-' + productId);
+            if (box) box.querySelectorAll('.size-chip[data-variant]').forEach(b => { const on = b.getAttribute('data-variant') === v.id; b.classList.toggle('selected', on); b.setAttribute('aria-pressed', String(on)); });
+            const pr = byId('price-' + productId);
+            if (pr) pr.textContent = fmtPrice(v.price) + ' ₾';
+        }
+        function setGenderFilter(g) { currentGender = ['male', 'female', 'unisex'].includes(g) ? g : 'all'; renderPublic(); }
+        function genderFilterHtml() {
+            if (!state.products.some(p => p.gender)) return ''; // в магазине без указания пола фильтр не показывается
+            return ['all', 'male', 'female', 'unisex'].map(g => '<button type="button" class="size-chip' + (currentGender === g ? ' selected' : '') + '" aria-pressed="' + (currentGender === g) + '" onclick="setGenderFilter(' + jsArg(g) + ')">' + esc(msg('gender_' + g)) + '</button>').join('');
+        }
+
         function selectSize(productId, size) {
             const p = state.products.find(x => x.id === productId);
             if (!p || !hasSizes(p) || !p.sizes.includes(size)) return;
@@ -2795,15 +2914,21 @@
                 const p = state.products.find(x => x.id === c.id);
                 if (!p || !(c.qty > 0)) return;
                 const size = hasSizes(p) ? String(c.size || '') : '';
-                const key = p.id + '|' + size;
+                // позиция корзины = товар + вариант: 30 მლ и 100 მლ одного аромата — две строки со своими ценами
+                const variantId = hasVariants(p) ? String(c.variant || '') : '';
+                const variant = variantOf(p, variantId);
+                const key = p.id + '|' + size + '|' + variantId;
                 if (idx.has(key)) { idx.get(key).qty += c.qty; return; }
-                const l = { p, qty: c.qty, size };
+                const l = { p, qty: c.qty, size, variantId, variant };
                 idx.set(key, l); out.push(l);
             });
             return out;
         }
         const sizeProblem = l => hasSizes(l.p) && (!l.size || !l.p.sizes.includes(l.size));
-        function cartTotal() { return cartLines().reduce((s, l) => s + l.p.price * l.qty, 0); }
+        const variantProblem = l => hasVariants(l.p) && (!l.variant || !l.variant.inStock);
+        const cartItem = l => Object.assign({ id: l.p.id, qty: l.qty }, l.size ? { size: l.size } : {}, l.variantId ? { variant: l.variantId } : {});
+        // сумма считается в тетри (целые числа), чтобы не было ошибок округления
+        function cartTotal() { return cartLines().reduce((s, l) => s + lineTetri(l), 0) / 100; }
 
         function addToCart(productId, sizeArg) {
             const prod = state.products.find(x => x.id === productId);
@@ -2821,24 +2946,31 @@
                     return;
                 }
             }
-            const ex = cart.find(x => x.id === productId && String(x.size || '') === size);
-            if (ex) ex.qty += 1; else cart.push(size ? { id: productId, qty: 1, size } : { id: productId, qty: 1 });
-            persistCart(); updateCartUI(); toast(msg('toastAdded') + (size ? ' · ' + msg('sizeWord') + ' ' + size : ''));
+            // вариант (объём): в корзину идёт только конкретный выбранный вариант в наличии
+            let variant = null;
+            if (hasVariants(prod)) {
+                variant = currentVariant(prod);
+                if (!variant) { toast(msg('outOfStock')); return; }
+            }
+            const vid = variant ? variant.id : '';
+            const ex = cart.find(x => x.id === productId && String(x.size || '') === size && String(x.variant || '') === vid);
+            if (ex) ex.qty += 1; else cart.push(Object.assign({ id: productId, qty: 1 }, size ? { size } : {}, vid ? { variant: vid } : {}));
+            persistCart(); updateCartUI(); toast(msg('toastAdded') + (variant ? ' · ' + variant.label : '') + (size ? ' · ' + msg('sizeWord') + ' ' + size : ''));
         }
-        function changeQty(productId, d, size) {
-            size = String(size || '');
-            const ex = cart.find(x => x.id === productId && String(x.size || '') === size);
+        function changeQty(productId, d, size, vid) {
+            size = String(size || ''); vid = String(vid || '');
+            const ex = cart.find(x => x.id === productId && String(x.size || '') === size && String(x.variant || '') === vid);
             if (!ex) return;
             if (d > 0) { const pr = state.products.find(x => x.id === productId); if (pr && pr.inStock === false) { toast(msg('outOfStock')); return; } }
             ex.qty += d;
             if (ex.qty <= 0) cart = cart.filter(x => x !== ex);
             persistCart(); updateCartUI();
         }
-        function removeFromCart(productId, size) { size = String(size || ''); cart = cart.filter(x => !(x.id === productId && String(x.size || '') === size)); persistCart(); updateCartUI(); }
+        function removeFromCart(productId, size, vid) { size = String(size || ''); vid = String(vid || ''); cart = cart.filter(x => !(x.id === productId && String(x.size || '') === size && String(x.variant || '') === vid)); persistCart(); updateCartUI(); }
 
         function updateCartUI() {
             const lines = cartLines();
-            cart = lines.map(l => (l.size ? { id: l.p.id, qty: l.qty, size: l.size } : { id: l.p.id, qty: l.qty }));
+            cart = lines.map(cartItem);
             byId('cartCount').textContent = lines.reduce((s, l) => s + l.qty, 0);
             const container = byId('cartItemsContainer');
             const totalEl = byId('cartTotalPrice');
@@ -2852,16 +2984,17 @@
                     <div style="display:flex; align-items:center; gap:0.75rem;">
                         <img src="${esc(safeImg(l.p.images[0]))}" alt="" style="width:48px; height:48px; object-fit:cover; border-radius:0.5rem;">
                         <div>
-                            <div style="font-weight:700; font-size:1rem;">${esc(getLocalized(l.p.name))}${l.p.inStock === false ? '<span class="stock-tag">' + esc(msg('outOfStock')) + '</span>' : ''}${sizeProblem(l) ? '<span class="stock-tag">' + esc(msg(l.size ? 'cartSizeGone' : 'cartSizeMissing')) + '</span>' : ''}</div>
+                            <div style="font-weight:700; font-size:1rem;">${esc(getLocalized(l.p.name))}${l.p.inStock === false ? '<span class="stock-tag">' + esc(msg('outOfStock')) + '</span>' : ''}${sizeProblem(l) ? '<span class="stock-tag">' + esc(msg(l.size ? 'cartSizeGone' : 'cartSizeMissing')) + '</span>' : ''}${variantProblem(l) ? '<span class="stock-tag">' + esc(msg('variantGone')) + '</span>' : ''}</div>
+                            ${l.variant ? '<div class="cart-size">🧴 ' + esc(l.variant.label) + '</div>' : ''}
                             ${l.size ? '<div class="cart-size">📏 ' + esc(msg('sizeWord')) + ' ' + esc(l.size) + '</div>' : ''}
-                            <div style="font-size:0.85rem; color:var(--text-light);">${l.p.price} ₾ × ${l.qty}</div>
+                            <div style="font-size:0.85rem; color:var(--text-light);">${esc(fmtPrice(linePrice(l)))} ₾ × ${l.qty}</div>
                         </div>
                     </div>
                     <div class="qty-box">
-                        <button type="button" class="qty-btn" onclick="changeQty(${jsNum(l.p.id)}, -1, ${jsArg(l.size)})">−</button>
+                        <button type="button" class="qty-btn" onclick="changeQty(${jsNum(l.p.id)}, -1, ${jsArg(l.size)}, ${jsArg(l.variantId)})">−</button>
                         <strong>${l.qty}</strong>
-                        <button type="button" class="qty-btn" onclick="changeQty(${jsNum(l.p.id)}, 1, ${jsArg(l.size)})">+</button>
-                        <button type="button" class="btn" style="background:#dc2626; padding:0.3rem 0.6rem; font-size:0.85rem;" onclick="removeFromCart(${jsNum(l.p.id)}, ${jsArg(l.size)})">✕</button>
+                        <button type="button" class="qty-btn" onclick="changeQty(${jsNum(l.p.id)}, 1, ${jsArg(l.size)}, ${jsArg(l.variantId)})">+</button>
+                        <button type="button" class="btn" style="background:#dc2626; padding:0.3rem 0.6rem; font-size:0.85rem;" onclick="removeFromCart(${jsNum(l.p.id)}, ${jsArg(l.size)}, ${jsArg(l.variantId)})">✕</button>
                     </div>
                 </div>`).join('');
             totalEl.textContent = msg('total') + ': ' + cartTotal() + ' ₾';
@@ -2994,7 +3127,7 @@
                 const r = await srvFetch('/api/v1/orders', {
                     method: 'POST', headers: JSON_HEADERS,
                     // expectedTotalTetri — сумма, которую покупатель видит в корзине; сервер пересчитывает и сверяет её
-                    body: JSON.stringify({ customer: { name, phone, address }, items: lines.map(l => (l.size ? { id: l.p.id, qty: l.qty, size: l.size } : { id: l.p.id, qty: l.qty })), method, lang: currentLang, expectedTotalTetri: lines.reduce((sum, l) => sum + Math.round(l.p.price * 100) * l.qty, 0) })
+                    body: JSON.stringify({ customer: { name, phone, address }, items: lines.map(l => Object.assign({ id: l.p.id, qty: l.qty }, l.size ? { size: l.size } : {}, l.variantId ? { variantId: l.variantId } : {})), method, lang: currentLang, expectedTotalTetri: lines.reduce((sum, l) => sum + lineTetri(l), 0) })
                 }, 30000);
                 if (!r.ok || !r.data || !r.data.orderId) {
                     const code = r.data && r.data.error;
@@ -3002,6 +3135,7 @@
                     else if (code === 'unknown_product') alert(msg('priceSync'));
                     else if (code === 'out_of_stock') { alert(msg('cartHasOos')); hydrateFromCloud(); }
                     else if (code === 'size_required' || code === 'size_unavailable') { alert(msg('cartSizeProblemGeneric')); hydrateFromCloud(); }
+                    else if (code === 'variant_required' || code === 'variant_unavailable') { alert(msg('cartVariantProblemGeneric')); hydrateFromCloud(); }
                     else if (code === 'bad_phone') { updatePhoneHint(true); alert(msg('badPhone') + '\n' + phoneHintText()); }
                     else if (code === 'total_mismatch') { alert(msg('priceSync')); hydrateFromCloud(); }
                     else if (code === 'order_too_fast') alert(msg('orderTooFast', { s: 30 }));
@@ -3014,7 +3148,7 @@
                 const pending = d.status === 'pending_payment';
                 const order = {
                     id: d.orderId, name, phone, address,
-                    items: lines.map(l => ({ id: l.p.id, name: l.p.name, price: l.p.price, qty: l.qty, ...(l.size ? { size: l.size } : {}) })),
+                    items: lines.map(l => ({ id: l.p.id, name: l.p.name, price: linePrice(l), qty: l.qty, ...(l.size ? { size: l.size } : {}), ...(l.variant ? { variantId: l.variant.id, variant: l.variant.label } : {}) })),
                     total: Number(d.totalTetri) / 100, method,
                     status: pending ? 'pending_payment' : 'new', display: pending ? 'pending_payment' : 'new',
                     time: new Date().toLocaleString(), server: true, transfer: d.transfer || null
@@ -3045,6 +3179,8 @@
             if (lines.some(l => l.p.inStock === false)) { alert(msg('cartHasOos')); return; }
             const badSize = lines.find(sizeProblem);
             if (badSize) { alert(msg('cartSizeProblem', { name: getLocalized(badSize.p.name) })); return; }
+            const badVariant = lines.find(variantProblem);
+            if (badVariant) { alert(msg('cartVariantProblem', { name: getLocalized(badVariant.p.name) })); return; }
             if (!selectedPaymentType) { alert(msg('noMethods')); return; }
             const waitS = orderCooldownLeft();
             if (waitS > 0) { alert(msg('orderTooFast', { s: waitS })); return; }
@@ -3055,7 +3191,7 @@
 
             const order = {
                 id: newOrderId(), name, phone, address,
-                items: lines.map(l => ({ id: l.p.id, name: l.p.name, price: l.p.price, qty: l.qty, ...(l.size ? { size: l.size } : {}) })),
+                items: lines.map(l => ({ id: l.p.id, name: l.p.name, price: linePrice(l), qty: l.qty, ...(l.size ? { size: l.size } : {}), ...(l.variant ? { variantId: l.variant.id, variant: l.variant.label } : {}) })),
                 total: cartTotal(), method: selectedPaymentType,
                 status: selectedPaymentType === 'api' ? 'pending_payment' : 'new',
                 time: new Date().toLocaleString()
@@ -4047,12 +4183,19 @@
             updateHeroSlideDOM();
 
             const t = TRANSLATIONS[currentLang] || TRANSLATIONS.ka;
-            byId('customerProducts').innerHTML = state.products.map(p => {
+            const gf = genderFilterHtml();
+            byId('genderFilter').innerHTML = gf;
+            byId('genderFilter').style.display = gf ? '' : 'none';
+            if (!gf) currentGender = 'all';
+            const shown = state.products.filter(p => currentGender === 'all' || p.gender === currentGender);
+            byId('customerProducts').innerHTML = (shown.length || !state.products.length ? '' : '<p class="catalog-empty">' + esc(msg('genderEmpty')) + '</p>') + shown.map(p => {
                 const imgs = p.images.length ? p.images : [FALLBACK_IMG];
                 const cur = Math.min(productSlideIndices[p.id] || 0, imgs.length - 1);
                 const multi = imgs.length > 1;
                 const rating = p.rating || 5;
-                const oos = p.inStock === false;
+                const vsel = currentVariant(p);
+                // товар с вариантами, у которого ни один вариант не в наличии, — «нет в наличии»
+                const oos = p.inStock === false || (hasVariants(p) && !vsel);
                 const needSize = hasSizes(p);
                 if (needSize && selectedSizes[p.id] && !p.sizes.includes(selectedSizes[p.id])) delete selectedSizes[p.id];
                 const chosen = needSize ? selectedSizes[p.id] : '';
@@ -4072,9 +4215,10 @@
                         <div class="product-title">${esc(getLocalized(p.name))}</div>
                         <div class="product-rating"><span class="stars">${'⭐'.repeat(Math.max(1, Math.round(rating)))}</span><span>(${esc(rating)} / ${esc(p.reviewsCount || 0)} ${esc(msg('reviewsWord'))})</span></div>
                         <div class="product-desc">${esc(getLocalized(p.desc))}</div>
+                        ${hasVariants(p) ? variantPickerHtml(p, vsel) : ''}
                         ${needSize ? sizePickerHtml(p, chosen) : ''}
                         <div class="product-footer">
-                            <div class="product-price">${esc(p.price)} ₾</div>
+                            <div class="product-price" id="price-${p.id}">${esc(vsel ? fmtPrice(vsel.price) : p.price)} ₾</div>
                             <button type="button" id="buy-btn-${p.id}" class="btn${needSize && !chosen && !noSizes && !oos ? ' btn-choose-size' : ''}"${oos || noSizes ? ' disabled aria-disabled="true" title="' + esc(msg(oos ? 'outOfStock' : 'sizesNoneAvail')) + '"' : ''} onclick="addToCart(${jsNum(p.id)})">${esc(buyLabel)}</button>
                         </div>
                     </div>
@@ -4128,7 +4272,7 @@
                     <div class="admin-product-info">
                         <img src="${esc(safeImg(p.images[0]))}" class="admin-product-thumb" alt="">
                         <div>
-                            <strong>${esc(getLocalized(p.name))}</strong>${p.inStock === false ? '<span class="stock-tag">' + esc(msg('outOfStock')) + '</span>' : ''}${hasSizes(p) ? '<span class="size-tag">📏 ' + esc(p.sizes.length ? p.sizes.join(', ') : msg('sizesNone')) + '</span>' : ''}
+                            <strong>${esc(getLocalized(p.name))}</strong>${p.inStock === false ? '<span class="stock-tag">' + esc(msg('outOfStock')) + '</span>' : ''}${hasSizes(p) ? '<span class="size-tag">📏 ' + esc(p.sizes.length ? p.sizes.join(', ') : msg('sizesNone')) + '</span>' : ''}${p.gender ? '<span class="size-tag">' + esc(msg('gender_' + p.gender)) + '</span>' : ''}${hasVariants(p) ? '<span class="size-tag">🧴 ' + esc(p.variants.map(v => v.label + ' — ' + fmtPrice(v.price) + ' ₾' + (v.inStock ? '' : ' ✗')).join(' · ')) + '</span>' : ''}
                             <div style="font-size:0.85rem; color:var(--text-light);">${esc(p.price)} ₾ • ${esc(msg('photos'))}: ${p.images.length}</div>
                         </div>
                     </div>
@@ -4315,16 +4459,54 @@
             byId('prodInStock').checked = p ? p.inStock !== false : true; // новый товар — «В наличии» по умолчанию
             currentModalImages = p ? [...p.images] : [];
             renderGalleryGrid('product');
+            byId('prodGender').value = p && p.gender ? p.gender : '';
+            modalVariants = p && hasVariants(p) ? p.variants.map(v => Object.assign({}, v)) : [];
+            renderVariantRows();
         }
         function closeProductModal() { byId('productModal').style.display = 'none'; }
 
         function readAdminSizes() { return { sizeType: 'none', sizes: [] }; }
 
+        // Варианты в окне товара: свой текст (например «50 მლ»), цена в ₾, «В наличии», «Удалить»
+        let modalVariants = [];
+        const newVariantId = () => 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+        function syncVariantRows() {
+            document.querySelectorAll('#prodVariantRows .variant-row').forEach((row, i) => {
+                const v = modalVariants[i]; if (!v) return;
+                v.label = row.querySelector('[data-f="label"]').value;
+                v.price = row.querySelector('[data-f="price"]').value;
+                v.inStock = row.querySelector('[data-f="stock"]').checked;
+            });
+        }
+        function renderVariantRows() {
+            byId('prodVariantRows').innerHTML = modalVariants.map((v, i) => `
+                <div class="variant-row">
+                    <input type="text" data-f="label" maxlength="40" value="${esc(v.label)}" placeholder="${esc(msg('variantLabelPh'))}" aria-label="${esc(msg('variantLabelPh'))}">
+                    <input type="number" data-f="price" min="0" step="0.01" value="${esc(v.price)}" placeholder="₾" aria-label="${esc(msg('variantPricePh'))}">
+                    <label class="checkbox-group"><input type="checkbox" data-f="stock"${v.inStock !== false ? ' checked' : ''}> ${esc(msg('variantInStock'))}</label>
+                    <button type="button" class="btn" style="background:#dc2626; padding:0.3rem 0.6rem; font-size:0.85rem;" onclick="removeVariantRow(${i})">${esc(msg('variantRemove'))}</button>
+                </div>`).join('');
+        }
+        function addVariantRow() { syncVariantRows(); modalVariants.push({ id: newVariantId(), label: '', price: '', inStock: true }); renderVariantRows(); const rows = document.querySelectorAll('#prodVariantRows [data-f="label"]'); if (rows.length) rows[rows.length - 1].focus(); }
+        function removeVariantRow(i) { syncVariantRows(); modalVariants.splice(i, 1); renderVariantRows(); }
+        // null — есть незаполненная строка (сохранение остановится с подсказкой)
+        function readAdminVariants() {
+            syncVariantRows();
+            const rows = modalVariants.filter(v => String(v.label).trim() || String(v.price).trim());
+            if (rows.some(v => !String(v.label).trim() || !(Number(v.price) > 0))) return null;
+            return cleanClientVariants(rows.map(v => ({ id: v.id, label: v.label, price: Number(v.price), inStock: v.inStock !== false })));
+        }
+
         function saveProduct() {
             if (!requireAccess('productsTab')) return;
             const name = {}, desc = {};
             ['Ru', 'Ka', 'En'].forEach(L => { name[L.toLowerCase()] = byId('prodName' + L).value.trim(); desc[L.toLowerCase()] = byId('prodDesc' + L).value.trim(); });
-            const price = parseFloat(byId('prodPrice').value);
+            const variants = readAdminVariants();
+            if (variants === null) { alert(msg('variantInvalid')); return; }
+            const gender = ['male', 'female', 'unisex'].includes(byId('prodGender').value) ? byId('prodGender').value : '';
+            let price = parseFloat(byId('prodPrice').value);
+            // у товара с вариантами основная цена необязательна: берётся минимальная цена варианта
+            if (variants.length && !(price > 0)) price = Math.min(...variants.map(v => v.price));
             if (!Object.values(name).some(Boolean) || !isFinite(price) || price < 0) { alert(msg('fillNamePrice')); return; }
             const images = currentModalImages.length ? [...currentModalImages] : [FALLBACK_IMG];
             const inStock = byId('prodInStock').checked;
@@ -4333,10 +4515,10 @@
             const id = byId('editProductId').value;
             if (id) {
                 const p = state.products.find(x => x.id == id);
-                if (p) { p.name = name; p.desc = desc; p.price = price; p.images = images; p.inStock = inStock; p.sizeType = sizeType; p.sizes = sizes; }
+                if (p) { p.name = name; p.desc = desc; p.price = price; p.images = images; p.inStock = inStock; p.sizeType = sizeType; p.sizes = sizes; p.gender = gender; p.variants = variants; }
             } else {
                 const newId = state.products.reduce((m, x) => Math.max(m, x.id), 0) + 1;
-                state.products.push({ id: newId, name, price, desc, images, rating: 5, reviewsCount: 0, inStock, sizeType, sizes });
+                state.products.push({ id: newId, name, price, desc, images, rating: 5, reviewsCount: 0, inStock, sizeType, sizes, gender, variants });
             }
             saveData(); closeProductModal();
         }
