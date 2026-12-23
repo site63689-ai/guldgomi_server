@@ -1,5 +1,5 @@
 'use strict';
-console.log('Онлайн-магазин: запуск...');
+console.log('Онлайн-магазин, версия ' + require('../package.json').version + ': запуск...');
 const fs = require('node:fs');
 const path = require('node:path');
 const { makeConfig } = require('./config');
