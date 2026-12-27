@@ -298,6 +298,12 @@
         .note-info { background: var(--blue-bg); color: var(--blue); }
         .note-warn { background: var(--orange-bg); color: var(--orange); }
         .transfer-box { margin-bottom: 1rem; padding: 0.9rem 1rem; border-radius: var(--radius-m); background: var(--blue-bg); color: var(--blue); font-size: 0.875rem; line-height: 1.65; overflow-wrap: anywhere; }
+        .refund-form .pay-method-card { border: 0; color: var(--text-main); font-family: inherit; cursor: pointer; }
+        .refund-form .rf-intro { margin-bottom: 1.25rem; color: var(--text-light); font-size: 0.9375rem; line-height: 1.5; }
+        .refund-form .rf-check { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 1.25rem; font-size: 0.9375rem; font-weight: 500; cursor: pointer; }
+        .refund-form .rf-check input { flex: none; width: 1.25rem; height: 1.25rem; accent-color: var(--accent); }
+        .refund-form input[type="text"] { font-size: 1.0625rem; font-variant-numeric: tabular-nums; }
+        .refund-form .rf-hint { margin-top: 0.5rem; color: var(--text-light); font-size: 0.8125rem; line-height: 1.45; }
         .transfer-box code { padding: 0.05rem 0.4rem; border-radius: 6px; background: #fff; color: var(--text-main); }
         .stock-tag { display: inline-block; margin-left: 0.4rem; padding: 0.1rem 0.55rem; border-radius: var(--pill); background: var(--red-bg); color: var(--red); font-size: 0.75rem; font-weight: 500; vertical-align: middle; }
 
@@ -440,7 +446,7 @@
         }
         @media (max-width: 640px) {
             :root { --radius: 1.25rem; }
-            body:has(#cartModal[style*="flex"]) { overflow: hidden; }
+            body:has(:is(#cartModal, #refundModal)[style*="flex"]) { overflow: hidden; }
             .panel { padding: 1.35rem 1.25rem; }
             .section-title { margin: 2rem 0.25rem 1.1rem; }
             .chat-intro { margin: -0.5rem 0.25rem 1.1rem; }
@@ -651,6 +657,26 @@
                 </div>
             </div>
         </div>
+    </div>
+
+    <!-- Возврат денег: куда перевести -->
+    <div id="refundModal" class="modal-overlay" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="rfTitle">
+        <form class="modal-content refund-form" onsubmit="submitRefundForm(event)" novalidate autocomplete="off">
+            <h3 id="rfTitle"></h3>
+            <p class="rf-intro" id="rfIntro"></p>
+            <label class="rf-check" id="rfNotPaidRow" hidden><input type="checkbox" id="rfNotPaid" onchange="renderRefundForm()"><span id="rfNotPaidText"></span></label>
+            <div id="rfFields">
+                <div class="payment-methods" id="rfMethods" role="group"></div>
+                <div class="form-group" id="rfTargetGroup"><label for="rfTarget" id="rfTargetLabel"></label>
+                    <input type="text" id="rfTarget" maxlength="40" spellcheck="false" autocomplete="off" aria-describedby="rfHint rfError" oninput="refundFormInput(this)">
+                    <div class="rf-hint" id="rfHint"></div></div>
+            </div>
+            <div class="field-hint err" id="rfError" role="alert" hidden></div>
+            <div class="modal-actions">
+                <button type="button" class="btn btn-outline" id="rfClose" onclick="closeRefundModal()"></button>
+                <button type="submit" class="btn" id="rfSubmit"></button>
+            </div>
+        </form>
     </div>
 
     <!-- Встроенное состояние -->
@@ -1431,7 +1457,21 @@
             custCancelOkRefund: 'Заказ отменён. Менеджер оформит возврат средств в ближайшее время.',
             custCancelOk: 'Заказ отменён.',
             custCancelLate: 'Заказ уже передан в доставку — отменить его на сайте нельзя. Напишите во вкладку «Поддержка», оператор поможет.',
-            refundDoneAt: 'Средства возвращены'
+            refundDoneAt: 'Средства возвращены',
+            st_refund_processing: 'Банк выполняет возврат',
+            rfTitle: 'Куда вернуть деньги', rfIntro: 'Заказ {id}, сумма {sum}. Выберите способ и укажите номер — туда магазин переведёт деньги.',
+            rfMethod: 'Способ перевода', rf_card: 'На карту', rf_iban: 'На счёт (IBAN)', rf_phone: 'По номеру телефона',
+            rfLabel_card: 'Номер карты', rfLabel_iban: 'Номер счёта (IBAN)', rfLabel_phone: 'Номер телефона',
+            rfHint_card: 'Только номер на лицевой стороне карты. Срок действия, CVV и PIN не нужны — никому их не сообщайте.',
+            rfHint_iban: 'Это номер счёта, а не карты: GE и ещё 20 символов. Он есть в приложении банка.',
+            rfHint_phone: 'Номер, к которому привязан счёт в банке, например 555 12 34 56.',
+            rfErr_method: 'Выберите, куда перевести деньги.', rfErr_empty: 'Укажите номер — без него заявку отправить нельзя.',
+            rfErr_card: 'Проверьте номер карты: в нём ошибка.', rfErr_iban: 'Проверьте IBAN: GE и ещё 20 символов, без ошибок. Номер карты сюда не подходит.', rfErr_phone: 'Проверьте номер телефона: например 555 12 34 56.',
+            rfNotPaid: 'Я ещё не переводил(а) деньги', rfClose: 'Закрыть', rfSubmitCancel: 'Отменить заказ и вернуть деньги', rfSubmitNoRefund: 'Отменить заказ', rfSubmitSave: 'Отправить',
+            rfNeed: 'Укажите, куда вернуть деньги', rfNeedText: 'Чтобы магазин мог перевести деньги, выберите способ и укажите номер.',
+            rfGot: 'Реквизиты для возврата получены: {m}. Если в них ошибка, позвоните в магазин или напишите в «Поддержку» номер заказа — сам номер карты или счёта в чат не отправляйте.', rfClaimed: 'Магазин проверит, поступил ли ваш перевод, и вернёт деньги.', rfLocked: 'Реквизиты уже приняты. Чтобы их изменить, позвоните в магазин или напишите в «Поддержку» номер заказа — сам номер карты или счёта в чат не отправляйте.',
+            rfShopCancelled: 'Магазин уже отменил этот заказ, поэтому реквизиты не отправлены. Если вы уже перевели деньги, позвоните в магазин или напишите в «Поддержку» номер заказа.',
+            rfKey: 'Указать реквизиты можно только в том браузере, где оформлен заказ. Позвоните в магазин или напишите в «Поддержку».'
 
         });
         Object.assign(MSG.en, {
@@ -1446,7 +1486,21 @@
             custCancelOkRefund: 'The order has been cancelled. Our manager will arrange a refund shortly.',
             custCancelOk: 'The order has been cancelled.',
             custCancelLate: 'The order has already been handed over for delivery and cannot be cancelled on the site. Please write to the “Support” tab — an operator will help.',
-            refundDoneAt: 'Refunded'
+            refundDoneAt: 'Refunded',
+            st_refund_processing: 'The bank is processing the refund',
+            rfTitle: 'Where to send the refund', rfIntro: 'Order {id}, amount {sum}. Choose a method and enter the number — the shop will send the money there.',
+            rfMethod: 'Refund method', rf_card: 'To a card', rf_iban: 'To an account (IBAN)', rf_phone: 'By phone number',
+            rfLabel_card: 'Card number', rfLabel_iban: 'Account number (IBAN)', rfLabel_phone: 'Phone number',
+            rfHint_card: 'Only the number on the front of the card. The expiry date, CVV and PIN are not needed — never share them.',
+            rfHint_iban: 'This is an account number, not a card number: GE and 20 more characters. You can find it in your bank app.',
+            rfHint_phone: 'The number linked to your bank account, for example 555 12 34 56.',
+            rfErr_method: 'Choose where to send the money.', rfErr_empty: 'Enter the number — the request cannot be sent without it.',
+            rfErr_card: 'Check the card number: it contains a mistake.', rfErr_iban: 'Check the IBAN: GE and 20 more characters. A card number does not work here.', rfErr_phone: 'Check the phone number, for example 555 12 34 56.',
+            rfNotPaid: 'I have not sent the money yet', rfClose: 'Close', rfSubmitCancel: 'Cancel order and get a refund', rfSubmitNoRefund: 'Cancel order', rfSubmitSave: 'Send',
+            rfNeed: 'Tell us where to send the refund', rfNeedText: 'Choose a method and enter the number so the shop can return your money.',
+            rfGot: 'Refund details received: {m}. If they contain a mistake, call the shop or write the order number to “Support” — do not send the card or account number in the chat.', rfClaimed: 'The shop will check whether your transfer arrived and return the money.', rfLocked: 'The details have already been accepted. To change them, call the shop or write the order number to “Support” — do not send the card or account number in the chat.',
+            rfShopCancelled: 'The shop has already cancelled this order, so the details were not sent. If you have already sent the money, call the shop or write the order number to “Support”.',
+            rfKey: 'Refund details can only be entered in the browser where the order was placed. Call the shop or write to “Support”.'
 
         });
         Object.assign(MSG.ka, {
@@ -1461,7 +1515,21 @@
             custCancelOkRefund: 'შეკვეთა გაუქმებულია. მენეჯერი მალე დაგიბრუნებთ თანხას.',
             custCancelOk: 'შეკვეთა გაუქმებულია.',
             custCancelLate: 'შეკვეთა უკვე გადაცემულია მიწოდებაზე და საიტზე მისი გაუქმება შეუძლებელია. მიწერეთ „მხარდაჭერას“ — ოპერატორი დაგეხმარებათ.',
-            refundDoneAt: 'თანხა დაბრუნებულია'
+            refundDoneAt: 'თანხა დაბრუნებულია',
+            st_refund_processing: 'ბანკი აბრუნებს თანხას',
+            rfTitle: 'სად დაგიბრუნოთ თანხა', rfIntro: 'შეკვეთა {id}, თანხა {sum}. აირჩიეთ გზა და მიუთითეთ ნომერი — მაღაზია თანხას იქ გადმორიცხავს.',
+            rfMethod: 'გადარიცხვის გზა', rf_card: 'ბარათზე', rf_iban: 'ანგარიშზე (IBAN)', rf_phone: 'ტელეფონის ნომრით',
+            rfLabel_card: 'ბარათის ნომერი', rfLabel_iban: 'ანგარიშის ნომერი (IBAN)', rfLabel_phone: 'ტელეფონის ნომერი',
+            rfHint_card: 'მხოლოდ ბარათის წინა მხარეს დაწერილი ნომერი. მოქმედების ვადა, CVV და PIN საჭირო არ არის — არავის გაუზიაროთ.',
+            rfHint_iban: 'ეს ანგარიშის ნომერია და არა ბარათის: GE და კიდევ 20 სიმბოლო. მას ბანკის აპლიკაციაში ნახავთ.',
+            rfHint_phone: 'ნომერი, რომელზეც ბანკის ანგარიშია მიბმული, მაგ. 555 12 34 56.',
+            rfErr_method: 'აირჩიეთ, სად გადმოვრიცხოთ თანხა.', rfErr_empty: 'მიუთითეთ ნომერი — მის გარეშე მოთხოვნა ვერ გაიგზავნება.',
+            rfErr_card: 'შეამოწმეთ ბარათის ნომერი: მასში შეცდომაა.', rfErr_iban: 'შეამოწმეთ IBAN: GE და კიდევ 20 სიმბოლო. ბარათის ნომერი აქ არ გამოდგება.', rfErr_phone: 'შეამოწმეთ ტელეფონის ნომერი, მაგ. 555 12 34 56.',
+            rfNotPaid: 'თანხა ჯერ არ გადამირიცხავს', rfClose: 'დახურვა', rfSubmitCancel: 'შეკვეთის გაუქმება და თანხის დაბრუნება', rfSubmitNoRefund: 'შეკვეთის გაუქმება', rfSubmitSave: 'გაგზავნა',
+            rfNeed: 'მიუთითეთ, სად დაგიბრუნოთ თანხა', rfNeedText: 'აირჩიეთ გზა და მიუთითეთ ნომერი, რომ მაღაზიამ თანხა დაგიბრუნოთ.',
+            rfGot: 'დაბრუნების რეკვიზიტები მიღებულია: {m}. თუ მათში შეცდომაა, დაურეკეთ მაღაზიას ან მიწერეთ „მხარდაჭერას“ შეკვეთის ნომერი — ბარათის ან ანგარიშის ნომერს ჩატში ნუ გაგზავნით.', rfClaimed: 'მაღაზია შეამოწმებს, ჩაირიცხა თუ არა თქვენი გადარიცხვა, და თანხას დაგიბრუნებთ.', rfLocked: 'რეკვიზიტები უკვე მიღებულია. შესაცვლელად დაურეკეთ მაღაზიას ან მიწერეთ „მხარდაჭერას“ შეკვეთის ნომერი — ბარათის ან ანგარიშის ნომერს ჩატში ნუ გაგზავნით.',
+            rfShopCancelled: 'მაღაზიამ ეს შეკვეთა უკვე გააუქმა, ამიტომ რეკვიზიტები არ გაიგზავნა. თუ თანხა უკვე გადარიცხეთ, დაურეკეთ მაღაზიას ან მიწერეთ „მხარდაჭერას“ შეკვეთის ნომერი.',
+            rfKey: 'რეკვიზიტების მითითება მხოლოდ იმ ბრაუზერშია შესაძლებელი, სადაც შეკვეთა გაფორმდა. დაურეკეთ მაღაზიას ან მიწერეთ „მხარდაჭერას“.'
 
         });
 
@@ -1596,6 +1664,7 @@
             applyTranslations();
             renderPublic();
             updatePhonePlaceholder();
+            if (refundForm) renderRefundForm();
         }
 
         byId('logoClickArea').addEventListener('click', () => switchView('shop'));
@@ -2032,7 +2101,7 @@
                     items: lines.map(l => ({ id: l.p.id, name: l.p.name, price: linePrice(l), qty: l.qty, ...(l.size ? { size: l.size } : {}), ...(l.variant ? { variantId: l.variant.id, variant: l.variant.label } : {}) })),
                     total: Number(d.totalTetri) / 100, method,
                     status: pending ? 'pending_payment' : 'new', display: pending ? 'pending_payment' : 'new',
-                    time: new Date().toLocaleString(), server: true, transfer: d.transfer || null
+                    time: new Date().toLocaleString(), server: true, accessKey: d.accessKey || null, transfer: d.transfer || null
                 };
                 if (online) {
                     if (!/^https:\/\//i.test(String(d.redirectUrl || ''))) { alert(msg('payFailed')); return; }
@@ -2102,9 +2171,12 @@
 
         /* ---------- «Мои заказы»: статусы, трекинг, подтверждение получения ---------- */
         const ORDER_FINAL = ['delivered', 'cancelled', 'failed', 'refunded', 'cancelled_refunded'];
+        // Отменённый заказ, за который деньги ещё могут прийти (карта, перевод): его статус тоже обновляем
+        const lateMoney = o => (o.display || o.status) === 'cancelled' && !['courier', 'cash'].includes(o.method);
         // Отменить можно только до передачи в доставку («Передан в доставку» / «Доставлен» — уже нельзя)
         const CUSTOMER_CANCEL_DISPLAY = ['new', 'paid', 'confirmed', 'packing', 'pending_payment'];
         function customerCanCancel(ord, st) {
+            if (isGone(ord)) return false;
             if (ord.server) return typeof ord.canCancel === 'boolean' ? ord.canCancel && CUSTOMER_CANCEL_DISPLAY.includes(st) : CUSTOMER_CANCEL_DISPLAY.includes(st);
             return ord.status === 'new';
         }
@@ -2122,7 +2194,11 @@
                 row(msg('trRef'), msg('trRefText', { id: ord.id })) + (t.note ? esc(t.note) : '') + '</div>';
         }
         function refundInfoHtml(ord, st) {
-            if (st === 'cancelled_refund_pending') return '<div class="field-hint warn" style="margin:0 0 0.75rem;">↩️ ' + esc(msg('custCancelOkRefund')) + '</div>';
+            const got = ord.refundMethod ? ' ' + esc(msg('rfGot', { m: msg('rf_' + ord.refundMethod) })) : '';
+            if (st === 'cancelled_refund_pending') return '<div class="field-hint warn" style="margin:0 0 0.75rem;">↩️ ' + esc(msg('custCancelOkRefund')) + got + '</div>' +
+                (ord.needsRefundDetails && !isGone(ord) ? '<div class="field-hint warn" style="margin:0 0 0.75rem;"><strong>' + esc(msg('rfNeed')) + '</strong><br>' + esc(msg('rfNeedText')) +
+                    '<br><button type="button" class="btn btn-sm" style="margin-top:0.6rem;" onclick="openRefundModal(' + jsArg(ord.id) + `, 'details')">` + esc(msg('rfNeed')) + '</button></div>' : '');
+            if (st === 'cancelled' && ord.refundMethod) return '<div class="field-hint warn" style="margin:0 0 0.75rem;">' + esc(msg('rfClaimed')) + got + '</div>';
             if (st === 'cancelled_refunded') return '<div class="refund-done" style="margin:0 0 0.75rem;">✅ ' + esc(msg('refundDoneAt')) + (ord.refundConfirmedAt ? ' — ' + esc(new Date(ord.refundConfirmedAt).toLocaleString()) : '') + '</div>';
             return '';
         }
@@ -2133,8 +2209,20 @@
             ord.tracking = pub.tracking || null; ord.history = Array.isArray(pub.history) ? pub.history : [];
             if (typeof pub.canCancel === 'boolean') ord.canCancel = pub.canCancel;
             ord.refundConfirmedAt = pub.refundConfirmedAt || null;
+            ord.refundForm = pub.refundForm || 'none'; ord.refundMethod = pub.refundMethod || null; ord.needsRefundDetails = !!pub.needsRefundDetails;
+            delete ord.gone;
             if ('transfer' in pub) ord.transfer = pub.transfer || null;
             ord.status = pub.display;
+        }
+
+        // Ответ сервера о заказе. Оплаченный и доставленный заказ сервер через несколько часов удаляет (410): на устройстве он остаётся в истории.
+        // Неизвестный серверу заказ (404) до перезагрузки страницы больше не запрашиваем
+        const missingOrders = new Set();
+        const isGone = o => !!o.gone || missingOrders.has(o.id);
+        function applyOrderReply(ord, r) {
+            if (r.ok) applyServerStatus(ord, r.data);
+            else if (r.status === 410) { ord.gone = true; ord.transfer = null; ord.paid = true; ord.canCancel = false; ord.display = ord.status = 'delivered'; }
+            else if (r.status === 404 && r.data && r.data.error === 'not_found') missingOrders.add(ord.id);
         }
 
         function trackingHtml(ord) {
@@ -2164,7 +2252,7 @@
             }
             container.innerHTML = orders.map(ord => {
                 const st = ord.display || ord.status;
-                const canConfirm = ord.server ? st === 'shipped' : ord.status === 'new';
+                const canConfirm = ord.server ? st === 'shipped' && !isGone(ord) : ord.status === 'new';
                 const canCancel = customerCanCancel(ord, st);
                 return `
                 <div class="order-card">
@@ -2208,25 +2296,22 @@
         async function cancelCustomerOrder(orderId) {
             const ord = (state.customerOrders || []).find(o => o.id === orderId);
             if (!ord) return;
-            if (!confirm(msg('custCancelConfirm', { id: ord.id }))) return;
             if (ord.server) {
+                // Оплачен ли заказ, знает только сервер: от этого зависит, нужно ли указывать, куда вернуть деньги
                 try {
-                    const r = await srvFetch('/api/v1/orders/cancel', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ orderId: ord.id, phone: ord.phone }) }, 10000);
-                    if (r.ok && r.data) {
-                        applyServerStatus(ord, r.data); persist(); renderCustomerOrders();
-                        alert(ord.display === 'cancelled_refund_pending' ? msg('custCancelOkRefund') : msg('custCancelOk'));
-                        return;
-                    }
-                    if (r.status === 409) {
-                        try { const st = await srvFetch('/api/v1/orders/status', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ orderId: ord.id, phone: ord.phone }) }, 10000); if (st.ok) applyServerStatus(ord, st.data); } catch (e) {}
-                        persist(); renderCustomerOrders();
-                        alert(msg('custCancelLate'));
-                        return;
-                    }
-                    alert(r.status === 429 ? msg('tryLater') : msg('serverErr'));
-                } catch (e) { alert(msg('serverErr')); }
+                    const r = await orderPost('status', ord);
+                    if (!r.ok && ![404, 410].includes(r.status)) { alert(r.status === 429 ? msg('tryLater') : msg('serverErr')); return; }
+                    applyOrderReply(ord, r); persist(); renderCustomerOrders();
+                } catch (e) { alert(msg('serverErr')); return; }
+                if (!ord.canCancel || isGone(ord)) { alert(msg('custCancelLate')); return; }
+                if (ord.refundForm !== 'none') { openRefundModal(ord.id, 'cancel'); return; }
+                if (!confirm(msg('custCancelConfirm', { id: ord.id }))) return;
+                const code = await sendCancel(ord);
+                if (code === 'refund_details_required') openRefundModal(ord.id, 'cancel'); // оплата пришла, пока покупатель думал
+                else if (code) alert(msg(code));
                 return;
             }
+            if (!confirm(msg('custCancelConfirm', { id: ord.id }))) return;
             if (ord.status !== 'new') { alert(msg('custCancelLate')); return; }
             ord.status = 'cancelled';
             updateOrderStatusInCloud(ord.id, 'cancelled');
@@ -2234,18 +2319,137 @@
             alert(msg('custCancelOk'));
         }
 
+        const orderPost = (action, ord, extra) => srvFetch('/api/v1/orders/' + action, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(Object.assign({ orderId: ord.id, phone: ord.phone }, extra)) }, 10000);
+        /* Отмена заказа и отправка реквизитов. Возвращают '' при успехе, ключ сообщения или код ошибки поля */
+        const REFUND_FIELD_ERRORS = { refund_details_required: 'refund_details_required', bad_refund_card: 'rfErr_card', bad_refund_iban: 'rfErr_iban', bad_refund_phone: 'rfErr_phone', bad_order_key: 'rfKey' };
+        async function refundRequest(action, ord, refund, conflictMsg) {
+            try {
+                const r = await orderPost(action, ord, refund ? { refund, accessKey: ord.accessKey } : null);
+                if (r.ok && r.data) { applyServerStatus(ord, r.data); persist(); renderCustomerOrders(); return ''; }
+                if (r.status === 409) { await refreshOneOrder(ord); return conflictMsg; }
+                return REFUND_FIELD_ERRORS[r.data && r.data.error] || (r.status === 429 ? 'tryLater' : 'serverErr');
+            } catch (e) { return 'serverErr'; }
+        }
+        async function sendCancel(ord, refund) {
+            const err = await refundRequest('cancel', ord, refund, 'custCancelLate');
+            if (!err) alert(ord.display === 'cancelled_refund_pending' ? msg('custCancelOkRefund') : msg('custCancelOk') + (ord.refundMethod ? '\n' + msg('rfClaimed') : ''));
+            return err;
+        }
+
+        /* ---------- форма «Куда вернуть деньги»: способ и номер обязательны ---------- */
+        const REFUND_METHODS = ['card', 'iban', 'phone'];
+        const REFUND_PLACEHOLDER = { card: '0000 0000 0000 0000', iban: 'GE00 XX00 0000 0000 0000 00', phone: '555 12 34 56' };
+        let refundForm = null; // { id, mode: 'cancel' | 'details', method, values, error, busy }
+        function luhnValid(d) {
+            let sum = 0;
+            for (let i = 0; i < d.length; i++) { let n = Number(d[d.length - 1 - i]); if (i % 2) { n *= 2; if (n > 9) n -= 9; } sum += n; }
+            return sum % 10 === 0;
+        }
+        function ibanValid(s) {
+            if (!/^GE\d{2}[A-Z]{2}\d{16}$/.test(s)) return false;
+            let rem = 0;
+            for (const ch of s.slice(4) + s.slice(0, 4)) for (const c of (/[A-Z]/.test(ch) ? String(ch.charCodeAt(0) - 55) : ch)) rem = (rem * 10 + Number(c)) % 97;
+            return rem === 1;
+        }
+        // Возвращает ключ ошибки или ''. Сервер проверяет то же самое ещё раз
+        function refundTargetError(method, raw) {
+            const v = String(raw || '').trim();
+            if (!method) return 'rfErr_method';
+            if (!v) return 'rfErr_empty';
+            const d = v.replace(/\D/g, '');
+            if (method === 'card') return /^[\d\s-]+$/.test(v) && d.length >= 13 && d.length <= 19 && luhnValid(d) ? '' : 'rfErr_card';
+            if (method === 'iban') return ibanValid(v.toUpperCase().replace(/[\s-]/g, '')) ? '' : 'rfErr_iban';
+            if (!/^\+?[\d\s().-]+$/.test(v)) return 'rfErr_phone';
+            if (/^995/.test(d)) return /^9955\d{8}$/.test(d) ? '' : 'rfErr_phone';
+            if (!v.startsWith('+')) return /^5\d{8}$/.test(d) ? '' : 'rfErr_phone';
+            return /^[1-9]\d{8,14}$/.test(d) && (d[0] !== '7' || d.length === 11) ? '' : 'rfErr_phone';
+        }
+        function openRefundModal(orderId, mode) {
+            const ord = (state.customerOrders || []).find(o => o.id === orderId);
+            if (!ord) return;
+            refundForm = { id: orderId, mode, method: '', values: { card: '', iban: '', phone: '' }, error: '', busy: false };
+            byId('rfNotPaid').checked = false;
+            byId('refundModal').style.display = 'flex';
+            renderRefundForm();
+        }
+        function closeRefundModal() { refundForm = null; byId('refundModal').style.display = 'none'; byId('rfTarget').value = ''; }
+        function renderRefundForm() {
+            const f = refundForm, ord = f && (state.customerOrders || []).find(o => o.id === f.id);
+            if (!ord) { closeRefundModal(); return; }
+            const claim = f.mode === 'cancel' && ord.refundForm === 'claim';
+            const notPaid = claim && byId('rfNotPaid').checked;
+            byId('rfTitle').textContent = msg('rfTitle');
+            byId('rfIntro').textContent = msg('rfIntro', { id: ord.id, sum: Number(ord.total).toFixed(2) + ' ₾' });
+            byId('rfNotPaidRow').hidden = !claim;
+            byId('rfNotPaidRow').style.display = claim ? '' : 'none';
+            byId('rfNotPaidText').textContent = msg('rfNotPaid');
+            byId('rfFields').style.display = notPaid ? 'none' : '';
+            const box = byId('rfMethods');
+            box.setAttribute('aria-label', msg('rfMethod'));
+            box.textContent = '';
+            REFUND_METHODS.forEach(m => {
+                const b = document.createElement('button');
+                b.type = 'button'; b.className = 'pay-method-card' + (f.method === m ? ' active' : ''); b.textContent = msg('rf_' + m);
+                b.setAttribute('aria-pressed', String(f.method === m));
+                b.addEventListener('click', () => { f.method = m; f.error = ''; renderRefundForm(); byId('rfTarget').focus(); });
+                box.appendChild(b);
+            });
+            byId('rfTargetGroup').style.display = f.method ? '' : 'none';
+            const inp = byId('rfTarget');
+            if (f.method) {
+                byId('rfTargetLabel').textContent = msg('rfLabel_' + f.method);
+                byId('rfHint').textContent = msg('rfHint_' + f.method);
+                inp.placeholder = REFUND_PLACEHOLDER[f.method];
+                inp.inputMode = f.method === 'card' ? 'numeric' : f.method === 'phone' ? 'tel' : 'text';
+                if (inp.value !== f.values[f.method]) inp.value = f.values[f.method];
+            }
+            const err = byId('rfError');
+            err.textContent = f.error && !notPaid ? msg(f.error) : '';
+            err.hidden = !err.textContent;
+            byId('rfClose').textContent = msg('rfClose');
+            byId('rfSubmit').textContent = msg(f.mode === 'details' ? 'rfSubmitSave' : notPaid ? 'rfSubmitNoRefund' : 'rfSubmitCancel');
+            byId('rfSubmit').disabled = f.busy;
+        }
+        function refundFormInput(inp) {
+            const f = refundForm;
+            if (!f || !f.method) return;
+            f.values[f.method] = inp.value;
+            if (f.error) { f.error = ''; renderRefundForm(); }
+        }
+        async function submitRefundForm(e) {
+            e.preventDefault();
+            const f = refundForm, ord = f && (state.customerOrders || []).find(o => o.id === f.id);
+            if (!ord || f.busy) return;
+            const notPaid = f.mode === 'cancel' && ord.refundForm === 'claim' && byId('rfNotPaid').checked;
+            f.error = notPaid ? '' : refundTargetError(f.method, f.values[f.method]);
+            if (f.error) { renderRefundForm(); return; }
+            f.busy = true; renderRefundForm();
+            const refund = notPaid ? { notPaid: true } : { method: f.method, target: f.values[f.method] };
+            const err = f.mode === 'details' ? await refundRequest('refund-details', ord, refund, 'rfLocked') : await sendCancel(ord, refund);
+            if (refundForm !== f) { if (err && err !== 'refund_details_required') alert(msg(err)); return; } // окно успели закрыть
+            f.busy = false;
+            if (!err) { closeRefundModal(); if (f.mode === 'details') toast(msg('rfGot', { m: msg('rf_' + f.method) })); return; }
+            // Пока форма была открыта, заказ отменил магазин: реквизиты всё равно нужны — отправляем их, ничего не вводя заново
+            if (err === 'custCancelLate' && ord.needsRefundDetails && !notPaid) { f.mode = 'details'; await submitRefundForm(e); return; }
+            if (err === 'custCancelLate' && /^cancelled/.test(ord.display || '')) { closeRefundModal(); alert(msg(!notPaid && ord.method === 'transfer' ? 'rfShopCancelled' : 'custCancelOk')); return; }
+            if (err === 'custCancelLate' || err === 'rfLocked') { closeRefundModal(); alert(msg(err)); return; }
+            if (err === 'refund_details_required') { byId('rfNotPaid').checked = false; await refreshOneOrder(ord); f.error = 'rfErr_empty'; } else f.error = err;
+            renderRefundForm();
+        }
+        document.addEventListener('keydown', e => { if (e.key === 'Escape' && refundForm && !refundForm.busy) closeRefundModal(); });
+
         // Подтягиваем свежие статусы заказов, оформленных через сервер (оплата, этапы, трекинг).
         // Повторный вызов во время загрузки получает тот же результат, а не пустой ответ.
         let srvOrdersPromise = null;
         function refreshServerOrders() {
             if (!serverBase()) return Promise.resolve();
             if (srvOrdersPromise) return srvOrdersPromise;
-            const list = (state.customerOrders || []).filter(o => o.server && !ORDER_FINAL.includes(o.display || o.status)).slice(0, 15);
+            const list = (state.customerOrders || []).filter(o => o.server && !isGone(o) && (!ORDER_FINAL.includes(o.display || o.status) || lateMoney(o))).slice(0, 15);
             if (!list.length) return Promise.resolve();
             srvOrdersPromise = Promise.all(list.map(async ord => {
                 try {
                     const r = await srvFetch('/api/v1/orders/status', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ orderId: ord.id, phone: ord.phone }) }, 10000);
-                    if (r.ok) applyServerStatus(ord, r.data);
+                    applyOrderReply(ord, r);
                 } catch (e) { /* сеть недоступна — покажем то, что есть */ }
             })).then(() => { persist(); renderCustomerOrders(); }).finally(() => { srvOrdersPromise = null; });
             return srvOrdersPromise;
@@ -2399,7 +2603,10 @@
                     rest = Object.assign(saved, { localOnly: true, chatSessions: state.chatSessions, messages: state.messages, settings: localSettings });
                 }
                 localStorage.setItem(STATE_VERSION_KEY, JSON.stringify(rest));
-                localStorage.setItem(ORDERS_KEY, JSON.stringify(orders));
+                // Заказы, оформленные тем временем в другой вкладке, не затираем: вместе с ними пропал бы и ключ для возврата
+                const have = new Set(orders.map(o => o.id)), saved = readJSON(ORDERS_KEY, []);
+                const other = (Array.isArray(saved) ? saved : []).filter(o => o && o.id && !have.has(o.id));
+                localStorage.setItem(ORDERS_KEY, JSON.stringify(orders.concat(other)));
                 return true;
             } catch (e) { persistFailedWarn(); return false; }
         }
@@ -2436,7 +2643,7 @@
         async function refreshOneOrder(ord) {
             try {
                 const r = await srvFetch('/api/v1/orders/status', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ orderId: ord.id, phone: ord.phone }) }, 10000);
-                if (r.ok) { applyServerStatus(ord, r.data); persist(); renderCustomerOrders(); }
+                applyOrderReply(ord, r); persist(); renderCustomerOrders();
             } catch (e) {}
         }
         async function onOrderEvent(d) {
