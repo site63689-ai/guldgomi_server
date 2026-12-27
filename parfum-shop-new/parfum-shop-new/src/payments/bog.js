@@ -9,6 +9,8 @@ const { withVariant } = require('../variants');
  *  2. Платёж:  POST https://api.bog.ge/payments/v1/ecommerce/orders   -> id + _links.redirect.href
  *  3. Статус:  GET  https://api.bog.ge/payments/v1/receipt/{order_id}
  *  4. Callback от банка: POST на callback_url, заголовок Callback-Signature (RSA-SHA256 по сырому телу)
+ *  5. Возврат: POST https://api.bog.ge/payments/v1/payment/refund/{order_id}. Банк лишь принимает заявку;
+ *     итог приходит позже — callback или order_status = refunded в п. 3
  */
 const crypto = require('node:crypto');
 const { isTrustedUrl, clean } = require('../util');
@@ -17,14 +19,17 @@ const TRUSTED_DOMAINS = ['bog.ge'];
 
 function mapStatus(key) {
   switch (String(key || '').toLowerCase()) {
-    case 'completed': return 'paid';
+    case 'completed':
+    // возврат запрошен или выполнен частично — деньги за заказ у магазина ещё есть
+    case 'refund_requested':
+    case 'refunded_partially': return 'paid';
     case 'rejected': return 'failed';
-    case 'refunded':
-    case 'refunded_partially': return 'refunded';
+    case 'refunded': return 'refunded';
     default: return 'pending'; // created, processing, auth_requested, blocked ...
   }
 }
 
+const toTetri = v => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Math.round(Number(v) * 100));
 const lari = tetri => Number((tetri / 100).toFixed(2));
 
 function makeBog(cfg) {
@@ -107,14 +112,38 @@ function makeBog(cfg) {
     if (!res.ok) throw new Error(`BOG receipt: HTTP ${res.status}`);
     const j = await res.json();
     const key = j && j.order_status && j.order_status.key;
-    const amount = j && j.purchase_units && j.purchase_units.request_amount;
+    const pu = (j && j.purchase_units) || {};
+    const actions = Array.isArray(j && j.actions) ? j.actions : [];
     return {
       status: mapStatus(key),
       rawStatus: key || null,
-      amountTetri: amount == null ? null : Math.round(Number(amount) * 100),
-      currency: (j && j.purchase_units && j.purchase_units.currency_code) || null,
-      externalOrderId: (j && j.external_order_id) || null
+      amountTetri: toTetri(pu.request_amount),
+      currency: pu.currency_code || null,
+      externalOrderId: (j && j.external_order_id) || null,
+      // Для возврата: сколько банк списал и уже вернул, и результаты операций возврата
+      transferTetri: toTetri(pu.transfer_amount),
+      refundedTetri: toTetri(pu.refund_amount) || 0,
+      partialRefund: ['refund_requested', 'refunded_partially'].includes(String(key || '').toLowerCase()),
+      refundActions: actions.filter(a => a && /refund/i.test(String(a.action || ''))).map(a => ({ id: String(a.action_id || ''), status: String(a.status || ''), at: a.zoned_action_date || null, reason: clean(a.code_description || a.code, 200) }))
     };
+  }
+
+  /**
+   * Заявка на возврат. amountTetri не указан — возвращается вся сумма.
+   * Ошибка с e.definite = true — банк точно ничего не вернул (можно повторить или вернуть вручную);
+   * без неё (таймаут, 5xx) исход неизвестен: повторять только с тем же idempotencyKey.
+   */
+  async function refund(paymentId, { idempotencyKey, amountTetri = null } = {}) {
+    const fail = (message, definite) => Object.assign(new Error(message), { definite });
+    try { await getToken(); } catch (e) { throw fail(e.message, true); }
+    const res = await authed('POST', `${c.apiBase}/payments/v1/payment/refund/${encodeURIComponent(paymentId)}`, {
+      body: amountTetri == null ? {} : { amount: lari(amountTetri) },
+      headers: { 'Idempotency-Key': idempotencyKey }
+    });
+    if (!res.ok) throw fail(`BOG refund: HTTP ${res.status} ${clean(await res.text().catch(() => ''), 200)}`.trim(), res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 409);
+    const j = await res.json().catch(() => null);
+    if (!j || !(j.action_id || j.key)) throw fail('BOG refund: unexpected response', false);
+    return { actionId: j.action_id ? String(j.action_id) : null };
   }
 
   function verifySignature(rawBody, signatureB64) {
@@ -149,7 +178,7 @@ function makeBog(cfg) {
     return { signatureKey: !!c.publicKey };
   }
 
-  return { name: 'bog', enabled: c.enabled, createPayment, getStatus, parseWebhook, checkCredentials, _mapStatus: mapStatus };
+  return { name: 'bog', enabled: c.enabled, createPayment, getStatus, refund, parseWebhook, checkCredentials, _mapStatus: mapStatus };
 }
 
 module.exports = { makeBog };
