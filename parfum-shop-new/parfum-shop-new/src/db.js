@@ -94,10 +94,31 @@ function openDb(file) {
   // Отмена и ручной возврат средств, отметка «клиент уведомлён о принятии заказа»
   add('cancelled_at', 'TEXT');
   add('cancelled_by', 'TEXT');                   // customer | admin
-  add('refund_state', 'TEXT');                   // NULL | pending (ожидает возврата) | done (возврат подтверждён)
+  add('refund_state', 'TEXT');                   // NULL | pending (ожидает возврата) | processing (банк выполняет) | done (возвращено)
   add('refund_confirmed_at', 'TEXT');
   add('notified_at', 'TEXT');
   add('notified_by', 'TEXT');
+  // Куда вернуть деньги (указывает покупатель) и ход возврата через банк
+  add('refund_method', 'TEXT');                  // card | iban | phone
+  add('refund_target', 'TEXT');                  // номер карты / IBAN / телефон — виден только администратору
+  add('refund_details_at', 'TEXT');
+  add('refund_key', 'TEXT');                     // ключ идемпотентности запроса к банку: повтор не вернёт деньги дважды
+  add('refund_action_id', 'TEXT');               // номер операции возврата в банке
+  add('refund_requested_at', 'TEXT');
+  add('refund_error', 'TEXT');                   // почему банк не выполнил возврат
+  add('refund_via', 'TEXT');                     // bank | manual
+  // Когда заказ стал полностью закрыт (оплачен и доставлен): от этого момента отсчитывается автоудаление
+  add('closed_at', 'TEXT');
+  add('refund_known', 'TEXT');                   // операции возврата, которые были в банке до нашего запроса; NULL — запрос ещё не отправлялся
+  add('bank_refund_at', 'TEXT');                 // банк сообщил о частичном или начатом возврате: такой заказ не удаляется
+  add('access_hash', 'TEXT');                    // отпечаток ключа заказа: ключ есть только в браузере, где заказ оформлен
+  db.exec(`CREATE TABLE IF NOT EXISTS closed_orders (
+    id         TEXT PRIMARY KEY,
+    phone_hash TEXT NOT NULL,
+    closed_at  TEXT NOT NULL,
+    deleted_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_closed_phone ON closed_orders(phone_hash);`);
   // Старая версия хранила «доставлен/отменён» прямо в status — переносим в stage
   db.exec(`UPDATE orders SET stage = 'delivered', status = CASE WHEN provider IS NULL THEN 'new' ELSE 'paid' END WHERE status = 'delivered'`);
   db.exec(`UPDATE orders SET stage = 'cancelled', status = CASE WHEN provider IS NULL THEN 'new' ELSE 'paid' END WHERE status = 'cancelled'`);

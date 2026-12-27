@@ -123,6 +123,8 @@ function makeConfig(env = process.env) {
     orderGuard: { minIntervalSec: numOr(env.ORDER_MIN_INTERVAL_SEC, 30, 0), maxPer10Min: numOr(env.ORDER_MAX_PER_10MIN, 3, 1) },
     // Живые данные админки для ИИ-помощника и проверки наличия (по умолчанию адрес и публичный ключ берутся из index.html)
     live: { url: trimSlash(env.SUPABASE_URL), key: String(env.SUPABASE_PUBLISHABLE_KEY || env.SUPABASE_ANON_KEY || '').trim(), disabled: /^(0|off|false|no)$/i.test(String(env.LIVE_KNOWLEDGE || '').trim()), ttlMs: (Number(env.LIVE_KNOWLEDGE_TTL_SEC) || 15) * 1000 },
+    // Автоудаление заказов, которые оплачены и доставлены: через сколько часов (0 — не удалять)
+    orderDeleteAfterHours: numOr(env.ORDER_DELETE_AFTER_HOURS, 6, 0),
     defaultGateway: String(env.DEFAULT_PAYMENT_GATEWAY || '').toLowerCase(),
     telegram: { token: (env.TELEGRAM_BOT_TOKEN || '').trim(), chatId: (env.TELEGRAM_CHAT_ID || '').trim(), lang: ['ka', 'en', 'ru'].includes(String(env.NOTIFY_LANG || '').trim()) ? String(env.NOTIFY_LANG).trim() : 'ka' },
     // Название магазина для описания платежа в банке (TBC); пусто — «Order ORD-…»
