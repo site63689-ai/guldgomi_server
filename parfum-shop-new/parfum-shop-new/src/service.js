@@ -10,6 +10,8 @@ const { upsertProducts } = require('./seed');
 const { makeBankTransfer } = require('./bank-transfer');
 const { cleanOrderSize } = require('./sizes');
 const { cleanVariantId } = require('./variants');
+const { parseRefundDetails } = require('./refund-details');
+const { makeOrderCleanup } = require('./order-cleanup');
 
 const LANGS = ['ru', 'ka', 'en'];
 const OFFLINE_METHODS = ['courier', 'cash'];
@@ -34,12 +36,19 @@ function isValidPhone(raw) {
   if (/^\+\s*7/.test(v)) return n === 11;           // +7 (Россия, Казахстан): +7 и 10 цифр
   return true;
 }
+const sha256 = s => crypto.createHash('sha256').update(s).digest('hex');
+// Банк так и не ответил о возврате: через это время администратор может отметить возврат вручную
+const REFUND_STUCK_MS = 24 * 3600 * 1000;
+// Потерянный запрос на возврат повторяется не раньше: банк должен успеть показать операцию, если она уже создана
+const REFUND_RETRY_MS = 2 * 60 * 1000;
 const MAX_QTY = 50;
 const MAX_LINES = 30;
 const MAX_TOTAL_TETRI = 10000000; // 100 000 ₾ — защита от ошибочных или подставных заказов
 
 function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = null }) {
   const bank = makeBankTransfer(db);
+  // Автоудаление заказов, которые оплачены и доставлены (срок — ORDER_DELETE_AFTER_HOURS)
+  const cleanup = makeOrderCleanup({ db, hours: cfg.orderDeleteAfterHours, onDeleted: id => { if (typeof onOrderEvent === 'function') onOrderEvent(id, 'deleted'); } });
   // Уведомление в Telegram, если такой метод есть (в тестах и старых версиях его может не быть)
   const tg = (name, ...args) => {
     try {
@@ -65,12 +74,27 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     setStage: db.prepare('UPDATE orders SET stage = ?, updated_at = ?, shipped_at = COALESCE(?, shipped_at), delivered_at = COALESCE(?, delivered_at) WHERE id = ?'),
     setTracking: db.prepare('UPDATE orders SET courier = ?, tracking_code = ?, tracking_url = ?, delivery_note = ?, updated_at = ? WHERE id = ?'),
     cancelInfo: db.prepare('UPDATE orders SET cancelled_at = ?, cancelled_by = ?, updated_at = ? WHERE id = ?'),
-    uncancel: db.prepare(`UPDATE orders SET cancelled_at = NULL, cancelled_by = NULL, refund_state = CASE WHEN refund_state = 'pending' THEN NULL ELSE refund_state END, updated_at = ? WHERE id = ?`),
+    uncancel: db.prepare(`UPDATE orders SET cancelled_at = NULL, cancelled_by = NULL, refund_state = CASE WHEN refund_state = 'pending' THEN NULL ELSE refund_state END,
+                          refund_method = NULL, refund_target = NULL, refund_details_at = NULL, refund_error = NULL, updated_at = ? WHERE id = ?`),
+    setAccess: db.prepare('UPDATE orders SET access_hash = ? WHERE id = ?'),
+    refundReset: db.prepare(`UPDATE orders SET refund_method = NULL, refund_target = NULL, refund_details_at = NULL, updated_at = ? WHERE id = ? AND refund_state = 'pending' AND refund_target IS NOT NULL`),
+    refundSent: db.prepare(`UPDATE orders SET refund_known = ? WHERE id = ? AND refund_state = 'processing'`),
+    bankRefund: db.prepare('UPDATE orders SET bank_refund_at = ? WHERE id = ?'),
     refundPending: db.prepare(`UPDATE orders SET refund_state = 'pending', updated_at = ? WHERE id = ? AND refund_state IS NULL`),
-    refundDone: db.prepare(`UPDATE orders SET refund_state = 'done', refund_confirmed_at = ?, status = CASE WHEN status = 'paid' THEN 'refunded' ELSE status END, updated_at = ? WHERE id = ?`),
+    // Каждый шаг возврата срабатывает только из нужного состояния: повторный клик или callback банка ничего не меняет
+    refundDone: db.prepare(`UPDATE orders SET refund_state = 'done', refund_confirmed_at = @now, refund_via = @via, refund_error = NULL, status = CASE WHEN status = 'paid' THEN 'refunded' ELSE status END, updated_at = @now
+                            WHERE id = @id AND stage = 'cancelled' AND (refund_state IN ('pending', 'processing') OR (refund_state IS NULL AND status = 'paid'))`),
+    refundDetails: db.prepare('UPDATE orders SET refund_method = ?, refund_target = ?, refund_details_at = ?, updated_at = ? WHERE id = ? AND refund_target IS NULL'),
+    refundStart: db.prepare(`UPDATE orders SET refund_state = 'processing', refund_key = ?, refund_action_id = NULL, refund_known = NULL, refund_error = NULL, refund_requested_at = ?, updated_at = ?
+                             WHERE id = ? AND stage = 'cancelled' AND status = 'paid' AND (refund_state = 'pending' OR refund_state IS NULL)`),
+    refundAction: db.prepare(`UPDATE orders SET refund_action_id = ?, refund_error = NULL WHERE id = ? AND refund_state = 'processing'`),
+    refundNote: db.prepare(`UPDATE orders SET refund_error = ? WHERE id = ? AND refund_state = 'processing'`),
+    refundBack: db.prepare(`UPDATE orders SET refund_state = 'pending', refund_key = NULL, refund_action_id = NULL, refund_error = ?, updated_at = ? WHERE id = ? AND refund_state = 'processing'`),
+    refundsInBank: db.prepare(`SELECT * FROM orders WHERE refund_state = 'processing' AND provider_payment_id IS NOT NULL`),
     setNotified: db.prepare('UPDATE orders SET notified_at = ?, notified_by = ?, updated_at = ? WHERE id = ?'),
     staffOrders: db.prepare(`SELECT * FROM orders WHERE status NOT IN ('failed') ORDER BY created_at DESC LIMIT 150`),
     markPaidOffline: db.prepare(`UPDATE orders SET status = 'paid', paid_at = ?, updated_at = ? WHERE id = ? AND status = 'new' AND provider IS NULL`),
+    markUnpaidOffline: db.prepare(`UPDATE orders SET status = 'new', paid_at = NULL, refund_state = NULL, updated_at = ? WHERE id = ? AND status = 'paid' AND provider IS NULL AND (refund_state IS NULL OR refund_state = 'pending')`),
     insertOrderEvent: db.prepare('INSERT INTO order_events (order_id, created_at, kind, detail) VALUES (?, ?, ?, ?)'),
     eventsByOrder: db.prepare('SELECT created_at, kind, detail FROM order_events WHERE order_id = ? ORDER BY id'),
     pending: db.prepare(`SELECT * FROM orders WHERE status = 'pending_payment' AND provider_payment_id IS NOT NULL AND created_at < ? AND created_at > ?`),
@@ -91,7 +115,7 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
   function newOrderId() {
     for (let i = 0; i < 20; i++) {
       const id = 'ORD-' + crypto.randomInt(100000, 1000000);
-      if (!q.orderById.get(id)) return id;
+      if (!q.orderById.get(id) && !cleanup.isUsedId(id)) return id;
     }
     throw new HttpError(500, 'id_generation_failed');
   }
@@ -103,6 +127,7 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
   // Каждое изменение заказа записывается в историю и сразу сообщается открытым вкладкам (покупателю и админам)
   const addEvent = (orderId, kind, detail) => {
     q.insertOrderEvent.run(orderId, nowIso(), kind, detail == null ? null : JSON.stringify(detail));
+    cleanup.touch(orderId);
     if (typeof onOrderEvent === 'function') { try { onOrderEvent(orderId, kind); } catch (e) { /* рассылка необязательна */ } }
   };
 
@@ -112,7 +137,7 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
    */
   function displayStatus(o) {
     if (o.refund_state === 'done') return 'cancelled_refunded';
-    if (o.refund_state === 'pending') return 'cancelled_refund_pending';
+    if (o.refund_state === 'pending' || o.refund_state === 'processing') return 'cancelled_refund_pending';
     if (o.stage === 'cancelled' && o.status === 'pending_payment') return 'cancelled';
     if (['pending_payment', 'failed', 'review', 'refunded'].includes(o.status)) return o.status;
     if (o.stage === 'cancelled' || o.status === 'cancelled') return 'cancelled';
@@ -128,6 +153,14 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
       if (e.kind === 'created') out.push({ key: 'new', at: e.created_at });
       else if (e.kind === 'stage' && d && d.to) out.push({ key: d.to, at: e.created_at, note: d.note || undefined, by: d.by || undefined });
       else if (['paid', 'failed', 'refunded', 'review'].includes(e.kind)) out.push({ key: e.kind, at: e.created_at });
+      else if (e.kind === 'refund_requested') out.push({ key: 'refund_processing', at: e.created_at });
+      else if (e.kind === 'refund_failed') out.push({ key: 'refund_failed', at: e.created_at, note: (d && d.reason) || undefined, internal: true });
+      else if (e.kind === 'bank_refund') out.push({ key: 'bank_refund', at: e.created_at, internal: true });
+      else if (e.kind === 'unpaid') {
+        // отметку об оплате сняли как ошибочную — покупателю её больше не показываем
+        for (const h of out) if (h.key === 'paid') h.internal = true;
+        out.push({ key: 'unpaid', at: e.created_at, internal: true });
+      }
       else if (e.kind === 'refund_pending') out.push({ key: 'cancelled_refund_pending', at: e.created_at });
       else if (e.kind === 'refund_confirmed') out.push({ key: 'cancelled_refunded', at: e.created_at });
       else if (e.kind === 'notified') out.push({ key: 'notified', at: e.created_at, by: (d && d.by) || undefined, internal: true });
@@ -135,6 +168,13 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     return out;
   }
 
+  /**
+   * Нужны ли реквизиты для возврата при отмене заказа:
+   *   required — заказ оплачен, без реквизитов заявка не принимается;
+   *   claim    — банковский перевод ещё не подтверждён магазином: покупатель указывает реквизиты или отвечает, что не платил;
+   *   none     — платить было нечем, возвращать нечего.
+   */
+  const refundFormFor = o => (o.status === 'paid' ? 'required' : o.method === TRANSFER && o.status === 'new' ? 'claim' : 'none');
   const canCustomerCancel = o => CUSTOMER_CANCEL_STAGES.includes(o.stage) && CUSTOMER_CANCEL_STATUSES.includes(o.status) && !o.refund_state;
 
   // Заказ отменён: если деньги уже получены — помечаем «ожидает возврата средств» (возврат делает человек вручную)
@@ -144,7 +184,7 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     q.cancelInfo.run(now, by, now, o.id);
     if (o.status === 'paid' && !o.refund_state) {
       if (q.refundPending.run(now, o.id).changes) { addEvent(o.id, 'refund_pending', { by }); tg('refundNeeded', o, by); }
-    } else if (by === 'customer') tg('cancelled', o, by);
+    } else if (by === 'customer') tg(o.refund_target ? 'refundClaim' : 'cancelled', o, by);
   }
 
   // ---------- Каталог ----------
@@ -261,19 +301,22 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
 
     const id = newOrderId();
     q.insertOrder.run({ id, now: nowIso(), name: v.name, phone: v.phone, address: v.address, lang: v.lang, items: JSON.stringify(items), total, method: v.method, status: online ? 'pending_payment' : 'new' });
+    // Ключ заказа получает только браузер покупателя. Без него нельзя указать, куда вернуть деньги: номер заказа и телефон знают и другие
+    const accessKey = crypto.randomBytes(16).toString('hex');
+    q.setAccess.run(sha256(accessKey), id);
     let order = parseItems(q.orderById.get(id));
     addEvent(id, 'created', { method: v.method });
 
     if (!online) {
       telegram.newOrder(order);
-      if (v.method === TRANSFER) return { orderId: id, status: 'new', totalTetri: total, transfer: bank.publicDetails() };
-      return { orderId: id, status: 'new', totalTetri: total };
+      if (v.method === TRANSFER) return { orderId: id, accessKey, status: 'new', totalTetri: total, transfer: bank.publicDetails() };
+      return { orderId: id, accessKey, status: 'new', totalTetri: total };
     }
 
     try {
       const pay = await provider.createPayment(order);
       q.setProvider.run(provider.name, pay.paymentId, nowIso(), id);
-      return { orderId: id, status: 'pending_payment', totalTetri: total, redirectUrl: pay.redirectUrl };
+      return { orderId: id, accessKey, status: 'pending_payment', totalTetri: total, redirectUrl: pay.redirectUrl };
     } catch (e) {
       console.error(`[${provider.name}] createPayment failed for ${id}:`, e.message);
       q.setStatusAny.run('failed', nowIso(), id);
@@ -286,12 +329,15 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     const o = q.orderById.get(clean(id, 20));
     const pd = digits(phone);
     const od = o ? digits(o.phone) : '';
+    if ((!o || pd.length < 7 || !(od.endsWith(pd) || pd.endsWith(od))) && cleanup.wasClosed(id, phone)) throw new HttpError(410, 'order_closed', 'The order is paid, delivered and closed');
     if (!o || pd.length < 7 || !(od.endsWith(pd) || pd.endsWith(od))) throw new HttpError(404, 'not_found');
     const tracking = (o.courier || o.tracking_code || o.tracking_url || o.delivery_note)
       ? { courier: o.courier || '', code: o.tracking_code || '', url: o.tracking_url || '', note: o.delivery_note || '' } : null;
     // status — состояние оплаты (как раньше); display — то, что показываем покупателю; stage — этап выполнения
     return { orderId: o.id, status: o.status, display: displayStatus(o), stage: o.stage, paid: o.status === 'paid', method: o.method, totalTetri: o.total_tetri, tracking,
-      canCancel: canCustomerCancel(o), cancelledAt: o.cancelled_at || null, refundConfirmedAt: o.refund_confirmed_at || null,
+      canCancel: canCustomerCancel(o), refundForm: refundFormFor(o),
+      // Сам номер для возврата не отдаётся даже покупателю: только способ и нужно ли его ещё указать
+      refundMethod: o.refund_method || null, needsRefundDetails: o.refund_state === 'pending' && !o.refund_target, cancelledAt: o.cancelled_at || null, refundConfirmedAt: o.refund_confirmed_at || null,
       // Реквизиты для перевода — только владельцу заказа (проверен телефон) и только пока заказ ждёт оплаты
       transfer: o.method === TRANSFER && o.status === 'new' && o.stage !== 'cancelled' ? bank.publicDetails() : null,
       history: historyOf(o.id).filter(h => !h.internal).map(h => ({ key: h.key, at: h.at })) };
@@ -325,11 +371,39 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
   }
 
   // Покупатель отменяет заказ сам — только до передачи в доставку
-  function customerCancel(id, phone) {
+  // Заказы, оформленные до появления ключа, принимаются без него: администратор увидит предупреждение
+  function requireOwner(o, accessKey) {
+    if (o.access_hash && sha256(typeof accessKey === 'string' ? accessKey : '') !== o.access_hash) throw new HttpError(403, 'bad_order_key', 'Refund details can only be set from the browser where the order was placed');
+  }
+
+  // refund = { method, target } — куда вернуть деньги, либо { notPaid: true } для перевода, который ещё не отправлен
+  function customerCancel(id, phone, refund, accessKey) {
     const pub = publicOrderStatus(id, phone);
     const o = q.orderById.get(pub.orderId);
     if (!canCustomerCancel(o)) throw new HttpError(409, 'not_cancellable', 'The order can no longer be cancelled online');
+    const form = refundFormFor(o);
+    if (form === 'required' || (form === 'claim' && !(refund && refund.notPaid === true))) {
+      const d = parseRefundDetails(refund);
+      requireOwner(o, accessKey);
+      const now = nowIso();
+      q.refundDetails.run(d.method, d.target, now, now, o.id);
+    }
     changeStage(o, 'cancelled', 'customer', 'customer', { allowUnpaid: true });
+    return publicOrderStatus(id, phone);
+  }
+
+  // Заказ отменил магазин или оплата пришла после отмены: покупатель указывает реквизиты отдельно.
+  // Один раз: поменять их по номеру заказа и телефону нельзя, чтобы возврат не увели на чужой счёт
+  function customerRefundDetails(id, phone, refund, accessKey) {
+    const pub = publicOrderStatus(id, phone);
+    if (!pub.needsRefundDetails) throw new HttpError(409, 'refund_details_locked', 'Refund details cannot be changed');
+    const d = parseRefundDetails(refund);
+    requireOwner(q.orderById.get(pub.orderId), accessKey);
+    const now = nowIso();
+    if (q.refundDetails.run(d.method, d.target, now, now, pub.orderId).changes) {
+      addEvent(pub.orderId, 'refund_details', { method: d.method });
+      tg('refundDetails', q.orderById.get(pub.orderId));
+    }
     return publicOrderStatus(id, phone);
   }
 
@@ -343,6 +417,7 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     if (!cancelUnpaid && (o.status === 'pending_payment' || o.status === 'review')) throw new HttpError(409, 'payment_not_final');
     if ((o.status === 'failed' || o.status === 'refunded') && stage !== 'cancelled') throw new HttpError(409, 'payment_invalid');
     if (o.stage === stage) return false;
+    if (o.refund_state === 'processing') throw new HttpError(409, 'refund_in_progress', 'The bank is processing the refund');
     const now = nowIso();
     q.setStage.run(stage, now, stage === 'shipped' ? now : null, stage === 'delivered' ? now : null, o.id);
     // Оплата курьеру/на месте считается полученной, когда заказ вручён
@@ -352,6 +427,7 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     // Отмена оплаченного заказа → «ожидает возврата средств» + уведомление в Telegram. Деньги возвращаются вручную.
     if (stage === 'cancelled') afterCancel(o.id, by === 'customer' ? 'customer' : 'admin');
     else if (o.stage === 'cancelled') q.uncancel.run(now, o.id); // заказ вернули в работу: ожидание возврата снимается
+    cleanup.touch(o.id);
     return true;
   }
 
@@ -365,6 +441,14 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
 
   function applyBankStatus(order, info) {
     const now = nowIso();
+    // Заказ отменён и ждёт возврата: ответ банка относится к возврату, а не к оплате
+    const cur = q.orderById.get(order.id);
+    if (cur && (cur.refund_state === 'processing' || (cur.refund_state === 'pending' && info.status === 'refunded'))) return settleRefund(cur, info);
+    if (cur && info.status === 'paid' && ['paid', 'review', 'pending_payment', 'failed'].includes(cur.status) && !!info.partialRefund !== !!cur.bank_refund_at) {
+      q.bankRefund.run(info.partialRefund ? now : null, cur.id);
+      if (info.partialRefund) { addEvent(cur.id, 'bank_refund'); tg('bankRefund', cur); }
+      cleanup.touch(cur.id);
+    }
     if (info.status === 'paid') {
       // Платёж в банке должен относиться именно к этому заказу (банк возвращает наш номер заказа)
       const extId = info.externalOrderId == null ? '' : String(info.externalOrderId);
@@ -403,11 +487,104 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
       return 'failed';
     }
     if (info.status === 'refunded') {
-      const changed = q.transition.run('refunded', now, null, null, order.id, 'paid').changes;
+      const changed = q.transition.run('refunded', now, null, null, order.id, 'paid').changes || q.transition.run('refunded', now, null, null, order.id, 'pending_payment').changes;
       if (changed) { addEvent(order.id, 'refunded'); telegram.refunded(order); }
       return 'refunded';
     }
     return 'pending';
+  }
+
+  // ---------- Возврат через банк ----------
+  // Банк, через который прошла оплата, умеет возвращать деньги и его ключи заданы в переменных окружения
+  function bankRefundProvider(o) {
+    const p = o.provider && o.provider_payment_id ? payments.get(o.provider) : null;
+    return p && p.enabled && typeof p.refund === 'function' && o.status === 'paid' ? p : null;
+  }
+
+  function finishRefund(id, via, by) {
+    if (!q.refundDone.run({ id, via, now: nowIso() }).changes) return false;
+    addEvent(id, 'refund_confirmed', { by, via });
+    tg('refundConfirmed', q.orderById.get(id));
+    return true;
+  }
+
+  // Банк отказал: заказ снова «ожидает возврата», причина видна администратору, деньги можно вернуть вручную или повторить
+  function refundRejected(id, reason) {
+    const text = clean(reason, 300) || 'unknown';
+    if (q.refundBack.run(text, nowIso(), id).changes) { addEvent(id, 'refund_failed', { reason: text }); tg('refundFailed', q.orderById.get(id), text); }
+    return 'refund_failed';
+  }
+
+  /** Сопоставляет заказ с ответом банка. «Возвращено» ставится только когда это подтвердил сам банк */
+  function settleRefund(o, info) {
+    if (info.externalOrderId && String(info.externalOrderId) !== o.id) return 'review';
+    if (info.status === 'refunded') { finishRefund(o.id, 'bank', 'bank'); return 'refunded'; }
+    if (o.refund_state !== 'processing') return 'pending';
+    const list = (info.refundActions || []).filter(a => a.id);
+    let act = list.find(a => a.id === o.refund_action_id);
+    // Ответ на наш запрос потерялся, но в банке появилась новая операция — это она
+    if (!act && !o.refund_action_id && o.refund_known) {
+      const known = JSON.parse(o.refund_known);
+      act = list.filter(a => !known.includes(a.id)).pop();
+      if (act) q.refundAction.run(act.id, o.id);
+    }
+    if (act && /reject|fail|declin/i.test(act.status)) return refundRejected(o.id, act.reason || act.status);
+    return 'refund_processing';
+  }
+
+  const refundBusy = new Set(); // заказы, по которым запрос к банку выполняется прямо сейчас
+  async function sendRefund(id, provider, first = false) {
+    if (refundBusy.has(id)) return;
+    refundBusy.add(id);
+    const { refund_key: key, provider_payment_id: paymentId } = q.orderById.get(id);
+    // Пока ждали банк, заказ мог измениться (callback, ручное подтверждение): действуем, только если этот возврат ещё идёт
+    const live = () => { const c = q.orderById.get(id); return c && c.refund_state === 'processing' && c.refund_key === key ? c : null; };
+    try {
+      let info;
+      try { info = await provider.getStatus(paymentId); } catch (e) {
+        if (!first) throw e;
+        if (live()) refundRejected(id, e.message); // деньги ещё не запрошены — просто возвращаемся к ожиданию
+        return;
+      }
+      let o = live();
+      if (!o) return;
+      const unsent = o.refund_known == null;
+      const state = settleRefund(o, info);
+      if (unsent && (state === 'review' || (state === 'refund_processing' && info.status !== 'paid'))) { refundRejected(id, 'bank status: ' + (info.rawStatus || info.status)); return; }
+      o = live();
+      if (!o || state !== 'refund_processing' || info.status !== 'paid' || o.refund_action_id) return;
+      if (info.rawStatus === 'refund_requested') return; // возврат уже запрошен (например, в кабинете банка) — ждём итога
+      if (!unsent && Date.now() - Date.parse(o.refund_requested_at) < REFUND_RETRY_MS) return;
+      const left = info.refundedTetri > 0 ? (info.transferTetri || o.total_tetri) - info.refundedTetri : null;
+      if (unsent) q.refundSent.run(JSON.stringify((info.refundActions || []).map(a => a.id)), id);
+      try {
+        const r = await provider.refund(paymentId, { idempotencyKey: key, amountTetri: left });
+        if (r.actionId && live()) q.refundAction.run(r.actionId, id);
+      } catch (e) {
+        console.error('[refund]', id, e.message);
+        if (!live()) return;
+        // Отказ на первый запрос — вернуть к ожиданию. Нет ответа или отказ на повтор — первый запрос мог пройти: исход знает только банк
+        if (e.definite && unsent) refundRejected(id, e.message); else q.refundNote.run(clean(e.message, 300), id);
+        return;
+      }
+      try {
+        const after = await provider.getStatus(paymentId);
+        if (live()) settleRefund(live(), after);
+      } catch (e) { /* итог придёт callback или сверкой */ }
+    } finally { refundBusy.delete(id); }
+  }
+
+  /** Возвраты, по которым банк ещё не ответил: узнаём итог, а потерянный запрос отправляем повторно с тем же ключом */
+  async function reconcileRefund(o) {
+    const provider = bankRefundProvider(o);
+    if (!provider || refundBusy.has(o.id)) return;
+    if (o.refund_action_id) {
+      const info = await provider.getStatus(o.provider_payment_id);
+      const cur = q.orderById.get(o.id); // строку читаем после ответа банка: за это время мог начаться другой возврат
+      if (cur && cur.refund_key === o.refund_key) settleRefund(cur, info);
+      return;
+    }
+    await sendRefund(o.id, provider);
   }
 
   async function handleWebhook(providerName, rawBody, headers, ip) {
@@ -439,9 +616,15 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     for (const o of q.pending.all(olderThan, newerThan)) {
       try { await reconcileOrder(o); } catch (e) { console.error('[reconcile]', o.id, e.message); }
     }
+    for (const o of q.refundsInBank.all()) {
+      try { await reconcileRefund(o); } catch (e) { console.error('[refund]', o.id, e.message); }
+    }
   }
 
   // ---------- Отзывы ----------
+  // Заказ уже удалён автоматически (оплачен и доставлен) — покупатель всё равно может оставить отзыв
+  const deletedBuyer = ref => { const id = cleanup.findBuyer(ref); return id ? { id } : null; };
+
   function createReview(body) {
     const b = body && typeof body === 'object' ? body : {};
     const author = clean(b.author, 80);
@@ -451,7 +634,7 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     if (!author || !text || !Number.isInteger(rating) || rating < 1 || rating > 5) throw new HttpError(400, 'bad_review');
     const rd = digits(ref);
     // Отзыв может оставить только тот, у кого есть заказ (по номеру заказа или телефону)
-    const match = q.orderByPhone.all().find(o => o.id.toLowerCase() === ref.replace(/\s+/g, '').toLowerCase() || (rd.length >= 7 && digits(o.phone).length >= 7 && (digits(o.phone).endsWith(rd) || rd.endsWith(digits(o.phone)))));
+    const match = q.orderByPhone.all().find(o => o.id.toLowerCase() === ref.replace(/\s+/g, '').toLowerCase() || (rd.length >= 7 && digits(o.phone).length >= 7 && (digits(o.phone).endsWith(rd) || rd.endsWith(digits(o.phone))))) || deletedBuyer(ref);
     if (!match) throw new HttpError(403, 'not_a_buyer');
     const r = q.insertReview.run(nowIso(), author, rating, text, match.id);
     telegram.review({ author, rating, text, order_id: match.id });
@@ -462,7 +645,7 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
   function buyerMatch(ref) {
     const r = clean(ref, 40);
     const rd = digits(r);
-    const m = q.orderByPhone.all().find(o => o.id.toLowerCase() === r.replace(/\s+/g, '').toLowerCase() || (rd.length >= 7 && digits(o.phone).length >= 7 && (digits(o.phone).endsWith(rd) || rd.endsWith(digits(o.phone)))));
+    const m = q.orderByPhone.all().find(o => o.id.toLowerCase() === r.replace(/\s+/g, '').toLowerCase() || (rd.length >= 7 && digits(o.phone).length >= 7 && (digits(o.phone).endsWith(rd) || rd.endsWith(digits(o.phone))))) || deletedBuyer(r);
     return m ? m.id : null;
   }
   const notifyReview = r => tg('review', r);
@@ -483,6 +666,10 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
   const findOrder = id => { const o = q.orderById.get(clean(id, 20)); if (!o) throw new HttpError(404, 'not_found'); return o; };
 
   function adminShape(o) {
+    const provider = o.provider ? payments.get(o.provider) : null;
+    const askBank = !!(provider && provider.enabled && o.provider_payment_id);
+    const cancelled = o.stage === 'cancelled';
+    const refundNeeded = o.refund_state === 'pending' || (cancelled && o.status === 'paid' && !o.refund_state);
     return {
       id: o.id, createdAt: o.created_at, updatedAt: o.updated_at, name: o.customer_name, phone: o.phone, address: o.address, lang: o.lang,
       items: JSON.parse(o.items_json), totalTetri: o.total_tetri, method: o.method, provider: o.provider || null,
@@ -491,7 +678,20 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
       shippedAt: o.shipped_at || null, deliveredAt: o.delivered_at || null, note: o.note || '', history: historyOf(o.id),
       cancelledAt: o.cancelled_at || null, cancelledBy: o.cancelled_by || null, refundState: o.refund_state || null, refundConfirmedAt: o.refund_confirmed_at || null,
       // Возврат нужен: заказ отменён после оплаты (новые заказы — refund_state, старые отменённые оплаченные — по статусу)
-      refundNeeded: o.refund_state === 'pending' || (o.stage === 'cancelled' && o.status === 'paid' && !o.refund_state),
+      refundNeeded,
+      // Куда вернуть деньги: полный номер есть только здесь, в ответе по ADMIN_TOKEN
+      refundMethod: o.refund_method || null, refundTarget: o.refund_target || null, refundDetailsAt: o.refund_details_at || null,
+      refundVia: o.refund_via || null, refundError: o.refund_error || null, refundRequestedAt: o.refund_requested_at || null,
+      refundByBank: refundNeeded && !!bankRefundProvider(o),
+      canRefundManually: refundNeeded || (o.refund_state === 'processing' && refundStuck(o)),
+      canResetRefund: o.refund_state === 'pending' && !!o.refund_target,
+      // Заказ оформлен до появления ключа: подтвердить, что реквизиты указал сам покупатель, нельзя
+      refundUnverified: !!o.refund_target && !o.access_hash,
+      canCheckBank: askBank && (['pending_payment', 'failed'].includes(o.status) || o.refund_state === 'processing'),
+      // Оплата: у отменённого заказа кнопка тоже нужна — деньги могли прийти уже после отмены
+      canMarkPaid: (o.status === 'new' && !o.provider && isOfflineMethod(o.method)) || o.status === 'review',
+      canUnmarkPaid: o.status === 'paid' && !o.provider && (!o.refund_state || o.refund_state === 'pending'),
+      deleteAt: cleanup.deleteAt(o),
       notifiedAt: o.notified_at || null, notifiedBy: o.notified_by || null
     };
   }
@@ -501,6 +701,8 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     return { id: o.id, createdAt: o.created_at, name: o.customer_name, phone: o.phone, lang: o.lang, totalTetri: o.total_tetri, method: o.method,
       display: displayStatus(o), items: JSON.parse(o.items_json).map(i => ({ name: i.name, qty: i.qty, ...(i.size ? { size: i.size } : {}), ...(i.variant ? { variant: i.variant } : {}) })), notifiedAt: o.notified_at || null, notifiedBy: o.notified_by || null };
   }
+
+  const refundStuck = o => Date.now() - Date.parse(o.refund_requested_at || 0) > REFUND_STUCK_MS;
 
   function markNotified(id, by) {
     const o = findOrder(id);
@@ -571,24 +773,56 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
       return adminShape(q.orderById.get(o.id));
     },
     // Оплата наличными/курьеру получена (для онлайн-оплаты статус ставит только банк)
-    // Администратор вернул деньги вручную (в кабинете банка/шлюза) и подтверждает это на сайте. Автовозврата по API нет.
-    confirmRefund(id) {
+    // Подтверждение возврата. Оплачено через банк, который умеет возвращать, и его ключи заданы — деньги возвращает банк
+    // (ответ — Promise). Иначе, или с manual: true, администратор уже перевёл деньги сам и только отмечает это.
+    confirmRefund(id, opts = {}) {
       const o = findOrder(id);
-      const needed = o.stage === 'cancelled' && (o.refund_state === 'pending' || (o.status === 'paid' && !o.refund_state));
+      const shape = () => adminShape(q.orderById.get(o.id));
+      const inBank = o.refund_state === 'processing';
+      const needed = o.stage === 'cancelled' && (inBank || o.refund_state === 'pending' || (o.status === 'paid' && !o.refund_state));
       if (!needed) throw new HttpError(409, 'refund_not_needed', 'This order does not need a refund');
+      const manual = opts.manual === true;
+      if (refundBusy.has(o.id) || (inBank && !(manual && refundStuck(o)))) throw new HttpError(409, 'refund_in_progress', 'The bank is processing the refund');
+      const provider = manual ? null : bankRefundProvider(o);
+      if (!provider) { finishRefund(o.id, 'manual', 'admin'); return shape(); }
       const now = nowIso();
-      q.refundDone.run(now, now, o.id);
-      addEvent(o.id, 'refund_confirmed', { by: 'admin' });
-      tg('refundConfirmed', q.orderById.get(o.id));
+      if (!q.refundStart.run(crypto.randomUUID(), now, now, o.id).changes) throw new HttpError(409, 'refund_in_progress', 'The bank is processing the refund');
+      addEvent(o.id, 'refund_requested', { by: 'admin' });
+      return sendRefund(o.id, provider, true).then(shape);
+    },
+    // В реквизитах ошибка: покупатель укажет их заново в «Моих заказах»
+    resetRefundDetails(id) {
+      const o = findOrder(id);
+      if (!q.refundReset.run(nowIso(), o.id).changes) throw new HttpError(409, 'nothing_to_reset', 'There are no refund details to reset');
+      addEvent(o.id, 'refund_details_reset', { by: 'admin' });
+      return adminShape(q.orderById.get(o.id));
+    },
+    // Спросить банк сейчас, не дожидаясь callback: зависший платёж или возврат
+    async checkBank(id) {
+      const o = findOrder(id);
+      if (!adminShape(o).canCheckBank) throw new HttpError(409, 'nothing_to_check', 'Nothing to check for this order');
+      try { await (o.refund_state === 'processing' ? reconcileRefund(o) : reconcileOrder(o)); }
+      catch (e) { console.error('[bank-check]', o.id, e.message); throw new HttpError(502, 'bank_unavailable', 'The bank did not answer'); }
       return adminShape(q.orderById.get(o.id));
     },
     notified(id, by) { return adminShape(markNotified(id, by || 'admin')); },
     markPaid(id) {
       const o = findOrder(id);
-      if (o.provider || !isOfflineMethod(o.method)) throw new HttpError(409, 'not_offline', 'Online payments are confirmed by the bank only');
+      const review = o.status === 'review'; // банк получил деньги, но сумма не совпала: решение принимает администратор
+      if (!review && (o.provider || !isOfflineMethod(o.method))) throw new HttpError(409, 'not_offline', 'Online payments are confirmed by the bank only');
       const now = nowIso();
-      if (!q.markPaidOffline.run(now, now, o.id).changes) throw new HttpError(409, 'already_paid');
-      addEvent(o.id, 'paid', { provider: 'offline' });
+      const done = review ? q.transition.run('paid', now, now, null, o.id, 'review').changes : q.markPaidOffline.run(now, now, o.id).changes;
+      if (!done) throw new HttpError(409, 'already_paid');
+      addEvent(o.id, 'paid', review ? { provider: o.provider, manual: true } : { provider: 'offline' });
+      // Деньги пришли за уже отменённый заказ — их нужно вернуть
+      if (o.stage === 'cancelled' && q.refundPending.run(now, o.id).changes) addEvent(o.id, 'refund_pending', { by: 'admin' });
+      return adminShape(q.orderById.get(o.id));
+    },
+    // Отметку «оплачен» поставили по ошибке. Оплату, подтверждённую банком, снять нельзя
+    markUnpaid(id) {
+      const o = findOrder(id);
+      if (!q.markUnpaidOffline.run(nowIso(), o.id).changes) throw new HttpError(409, 'cannot_unmark', 'Only a manual payment mark can be removed');
+      addEvent(o.id, 'unpaid', { by: 'admin' });
       return adminShape(q.orderById.get(o.id));
     },
     bankTransfer: () => bank.get(),
@@ -618,7 +852,7 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     notified: (id, by) => staffShape(markNotified(id, by || 'staff'))
   };
 
-  return { buyerMatch, notifyReview, listProducts, publicMethods, createOrder, publicOrderStatus, refreshOrderStatus, customerReceived, customerCancel, staff, handleWebhook, reconcilePending, createReview, createChatMessage, approvedReviews: () => q.approvedReviews.all(), admin };
+  return { buyerMatch, notifyReview, listProducts, publicMethods, createOrder, publicOrderStatus, refreshOrderStatus, customerReceived, customerCancel, customerRefundDetails, deleteClosedOrders: cleanup.run, staff, handleWebhook, reconcilePending, createReview, createChatMessage, approvedReviews: () => q.approvedReviews.all(), admin };
 }
 
 module.exports = { makeService, isValidPhone };

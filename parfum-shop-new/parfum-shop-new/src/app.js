@@ -122,16 +122,24 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
     if (typeof req.orderGuardHit === 'function') req.orderGuardHit();
     res.status(201).json(out);
   }));
-  app.post('/api/v1/orders/status', limitLoose, json, wrap(async (req, res) => {
-    res.json(await service.refreshOrderStatus(req.body && req.body.orderId, req.body && req.body.phone));
-  }));
-  app.post('/api/v1/orders/received', limitStrict, json, wrap(async (req, res) => {
-    res.json(service.customerReceived(req.body && req.body.orderId, req.body && req.body.phone));
-  }));
-  // Покупатель отменяет заказ (только до передачи в доставку). Возврат денег — вручную администратором
-  app.post('/api/v1/orders/cancel', limitStrict, json, wrap(async (req, res) => {
-    res.json(service.customerCancel(req.body && req.body.orderId, req.body && req.body.phone));
-  }));
+  // Заказ открывается по номеру и телефону. Подбор чужих номеров: после 30 промахов за 10 минут адрес ждёт
+  const misses = new Map();
+  const missTimer = setInterval(() => { const now = Date.now(); for (const [k, v] of misses) if (v.reset <= now) misses.delete(k); }, 60000);
+  if (missTimer.unref) missTimer.unref();
+  const ownOrder = fn => wrap(async (req, res) => {
+    const key = req.ip || 'unknown', m = misses.get(key);
+    if (m && m.reset > Date.now() && m.n >= 30) { res.set('Retry-After', '600'); return res.status(429).json({ error: 'too_many_requests' }); }
+    try { res.json(await fn(req.body || {})); } catch (e) {
+      if (e instanceof HttpError && e.status === 404) { if (m && m.reset > Date.now()) m.n++; else misses.set(key, { n: 1, reset: Date.now() + 600000 }); }
+      throw e;
+    }
+  });
+  app.post('/api/v1/orders/status', limitLoose, json, ownOrder(b => service.refreshOrderStatus(b.orderId, b.phone)));
+  app.post('/api/v1/orders/received', limitStrict, json, ownOrder(b => service.customerReceived(b.orderId, b.phone)));
+  // Покупатель отменяет заказ (только до передачи в доставку). Для оплаченного обязательно, куда вернуть деньги
+  app.post('/api/v1/orders/cancel', limitStrict, json, ownOrder(b => service.customerCancel(b.orderId, b.phone, b.refund, b.accessKey)));
+  // Реквизиты для возврата, если заказ отменил магазин или оплата пришла после отмены
+  app.post('/api/v1/orders/refund-details', limitStrict, json, ownOrder(b => service.customerRefundDetails(b.orderId, b.phone, b.refund, b.accessKey)));
   app.post('/api/v1/reviews', limitStrict, json, wrap(async (req, res) => res.status(201).json(service.createReview(req.body))));
   // ИИ-ассистент: отдельный, более жёсткий лимит (каждый запрос стоит денег)
   const limitAssistant = rateLimit({ windowMs: 60 * 1000, max: 8 });
@@ -212,10 +220,20 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
   admin.post('/orders/:id/paid', requireAdmin, json, (req, res) => {
     res.json(service.admin.markPaid(req.params.id));
   });
-  // Администратор вернул деньги вручную в кабинете банка/шлюза и подтверждает возврат (автовозврата по API нет)
-  admin.post('/orders/:id/refund-confirm', requireAdmin, json, (req, res) => {
-    res.json(service.admin.confirmRefund(req.params.id));
+  admin.post('/orders/:id/unpaid', requireAdmin, json, (req, res) => {
+    res.json(service.admin.markUnpaid(req.params.id));
   });
+  // Возврат: через банк, если оплата прошла через него и заданы его ключи; иначе (или manual: true) деньги уже переведены вручную
+  admin.post('/orders/:id/refund-confirm', requireAdmin, json, wrap(async (req, res) => {
+    res.json(await service.admin.confirmRefund(req.params.id, { manual: !!(req.body && req.body.manual === true) }));
+  }));
+  admin.post('/orders/:id/refund-reset', requireAdmin, json, (req, res) => {
+    res.json(service.admin.resetRefundDetails(req.params.id));
+  });
+  // Спросить банк о зависшем платеже или возврате
+  admin.post('/orders/:id/bank-check', requireAdmin, json, wrap(async (req, res) => {
+    res.json(await service.admin.checkBank(req.params.id));
+  }));
   // Отметка «клиент уведомлён о принятии заказа»
   admin.post('/orders/:id/notified', requireAdmin, json, (req, res) => {
     res.json(service.admin.notified(req.params.id, req.body && req.body.by));

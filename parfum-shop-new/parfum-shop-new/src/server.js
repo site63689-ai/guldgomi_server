@@ -152,6 +152,7 @@ const server = app.listen(cfg.port, () => {
   if (MODE === 'panel') { if (!panel.store.hasMaster()) off.push('управление заказами в админке (не задан мастер-пароль: см. код настройки выше)'); }
   else if (cfg.adminTokenTooShort) off.push('управление заказами в админке (ADMIN_TOKEN короче 16 символов)');
   else if (!cfg.adminToken) off.push('управление заказами в админке (не задан ADMIN_TOKEN)');
+  console.log('Автоудаление заказов «оплачен + доставлен»:', cfg.orderDeleteAfterHours ? 'через ' + cfg.orderDeleteAfterHours + ' ч' : 'выключено');
   console.log('Необязательные функции выключены:', off.join(', ') || '—');
 });
 
@@ -159,8 +160,15 @@ const server = app.listen(cfg.port, () => {
 const timer = setInterval(() => service.reconcilePending().catch(e => console.error('[reconcile]', e.message)), cfg.reconcileEveryMs);
 timer.unref();
 
+// Удаление полностью закрытых заказов (оплачен + доставлен, прошло ORDER_DELETE_AFTER_HOURS часов): при запуске и каждые 5 минут
+const cleanupJob = () => { try { service.deleteClosedOrders(); } catch (e) { console.error('[cleanup]', e.message); } };
+cleanupJob();
+const cleanupTimer = setInterval(cleanupJob, 5 * 60 * 1000);
+cleanupTimer.unref();
+
 function shutdown() {
   clearInterval(timer);
+  clearInterval(cleanupTimer);
   hub.close();
   server.close(() => { try { db.close(); } catch (e) { /* ignore */ } process.exit(0); });
   setTimeout(() => process.exit(0), 5000).unref();

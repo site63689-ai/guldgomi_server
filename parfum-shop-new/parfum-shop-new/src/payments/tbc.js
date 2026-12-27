@@ -18,8 +18,8 @@ function mapStatus(s) {
     case 'Succeeded': return 'paid';
     case 'Failed':
     case 'Expired': return 'failed';
-    case 'Returned':
-    case 'PartialReturned': return 'refunded';
+    case 'PartialReturned': return 'paid'; // вернули только часть — заказ не считается возвращённым
+    case 'Returned': return 'refunded';
     default: return 'pending'; // Created, Processing, WaitingConfirm ...
   }
 }
@@ -90,6 +90,7 @@ function makeTbc(cfg) {
     const j = await res.json();
     return {
       status: mapStatus(j.status),
+      partialRefund: j.status === 'PartialReturned',
       rawStatus: j.status || null,
       amountTetri: j.amount == null ? null : Math.round(Number(j.amount) * 100),
       currency: j.currency || null,
