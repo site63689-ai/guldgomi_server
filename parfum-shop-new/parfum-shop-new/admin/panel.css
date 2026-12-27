@@ -109,6 +109,11 @@ select[data-ord-filter] { width: auto; max-width: 100%; }
 .ord-card.refund-needed { background: var(--red-bg); box-shadow: inset 0 0 0 1.5px var(--red); }
 .refund-flag { display: flex; align-items: center; flex-wrap: wrap; gap: 0.6rem; margin: 0.6rem 0; padding: 0.7rem 1rem; border-radius: var(--radius-s); background: var(--red); color: #fff; font-weight: 600; }
 .refund-flag .btn { background: #fff; color: var(--red); }
+.refund-target { margin: 0.75rem 0; padding: 0.9rem 1.1rem; border-radius: var(--radius-s); background: #fff; box-shadow: inset 0 0 0 1.5px var(--border-strong); }
+.rt-state { font-weight: 600; }
+.rt-label { margin-top: 0.4rem; font-size: 0.9375rem; line-height: 1.5; }
+.rt-row { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 1rem; margin-top: 0.25rem; }
+.rt-number { font-size: 1.5rem; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; user-select: all; }
 .refund-alert { margin: 0.5rem 0 1rem; padding: 0.8rem 1rem; border-radius: var(--radius-s); background: var(--red-bg); color: var(--red); font-weight: 600; }
 .pn-field { margin-bottom: 0.8rem; }
 .pn-field label { display: block; margin-bottom: 0.35rem; font-size: 0.875rem; font-weight: 500; }

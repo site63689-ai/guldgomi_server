@@ -614,7 +614,7 @@ function switchAdminTab(tabId, btn) {
         hydrateFromCloud();
         renderAdminChats();
     }
-    if (tabId === 'ordersAdminTab') { renderServerBoxes(); refreshAdminOrders(); }
+    if (tabId === 'ordersAdminTab') { ordPinned.clear(); renderServerBoxes(); refreshAdminOrders(); }
     if (tabId === 'apiTab') { renderGatewayPanel(); loadBankTransfer(); }
     if (tabId === 'notifTab') { ensurePanelMode(); applyTelegramPanelMode(); }
     if (tabId === 'rolesTab') renderAdminsList();
@@ -1370,9 +1370,28 @@ const FILTERS = {
     all: () => true
 };
 
+// Заказы, которые администратор только что изменил: остаются на экране вместе с кнопками, даже если больше не подходят под фильтр
+// (например, «Активные» → «Доставлен»). Список очищается при смене фильтра, кнопкой «Обновить» и при открытии вкладки
+const ordPinned = new Set();
+
+// Куда вернуть деньги: крупно, сразу под номером заказа, с кнопкой «Скопировать»
+const groupNumber = (m, v) => (m === 'phone' ? v : String(v).replace(/(.{4})(?=.)/g, '$1 '));
+function refundTargetHtml(o) {
+    const active = o.refundNeeded || o.refundState === 'processing' || o.refundState === 'done';
+    if (!active && !(o.stage === 'cancelled' && o.refundTarget)) return '';
+    const st = o.refundState === 'done' ? 'rs_done_' + (o.refundVia === 'bank' ? 'bank' : 'manual') : o.refundState === 'processing' ? 'rs_processing' : active ? 'rs_pending' : 'rs_claim';
+    const when = o.refundState === 'done' ? o.refundConfirmedAt : o.refundState === 'processing' ? o.refundRequestedAt : null;
+    return '<div class="refund-target"><div class="rt-state">' + esc(msg(st)) + (when ? ' — ' + esc(fmtDate(when)) : '') + '</div>' +
+        (o.refundTarget ? '<div class="rt-label">' + esc(msg((o.refundByBank && !o.refundError) || o.refundState === 'processing' || o.refundVia === 'bank' ? 'rtTitleBank' : 'rtTitle')) + ': <strong>' + esc(msg('rt_' + o.refundMethod)) + '</strong></div><div class="rt-row"><span class="rt-number">' + esc(groupNumber(o.refundMethod, o.refundTarget)) + '</span>' +
+            '<button type="button" class="btn btn-sm" data-ord="copytarget">' + esc(msg('rtCopy')) + '</button>' +
+            (o.canResetRefund ? '<button type="button" class="btn btn-outline btn-sm" data-ord="refundreset">' + esc(msg('rtReset')) + '</button>' : '') + '</div>' +
+            (o.refundUnverified && o.refundState !== 'done' && (!o.refundByBank || o.refundError) ? '<div class="srv-note warn">' + esc(msg('rtUnverified')) + '</div>' : '')
+            : (o.refundNeeded ? '<div class="rt-label">' + esc(msg('rtNone')) + '</div>' : '')) + '</div>';
+}
+
 function ordCardHtml(o) {
     if (!/^ORD-\d+$/.test(String(o.id))) return '';
-    const frozen = ['pending_payment', 'review'].includes(o.status);
+    const frozen = ['pending_payment', 'review'].includes(o.status) || o.refundState === 'processing';
     const badOnline = ['failed', 'refunded'].includes(o.status);
     const stageBtns = STAGES.map(st => {
         const disabled = frozen || (badOnline && st !== 'cancelled');
@@ -1381,20 +1400,25 @@ function ordCardHtml(o) {
     const t = o.tracking || {};
     const online = !!o.provider;
     const payBadge = o.paid ? '<span class="ord-badge ok">' + esc(msg('payPaid')) + '</span>' : '<span class="ord-badge warn">' + esc(msg(online ? 'st_' + o.display : 'payUnpaid')) + '</span>';
-    const markPaid = (!online && !o.paid && o.stage !== 'cancelled') ? '<button type="button" class="btn btn-outline btn-sm" data-ord="paid">' + esc(msg('ordMarkPaid')) + '</button>' : '';
-    // Отменён после оплаты → яркая плашка и ручное подтверждение возврата (автовозврата по API нет)
+    // Какие действия с оплатой доступны, решает сервер: кнопки есть и у отменённого заказа (деньги могли прийти после отмены)
+    const act = (name, text) => '<button type="button" class="btn btn-outline btn-sm" data-ord="' + name + '">' + esc(msg(text)) + '</button> ';
+    const payActs = (o.canMarkPaid ? act('paid', o.status === 'review' ? 'ordAcceptReview' : 'ordMarkPaid') : '') + (o.canUnmarkPaid ? act('unpaid', 'ordUnmarkPaid') : '') + (o.canCheckBank ? act('bankcheck', 'ordBankCheck') : '');
+    const bankNote = o.refundState === 'processing' ? (o.refundError ? msg('ordRefundBankSlow', { err: o.refundError }) : msg('ordRefundBankWait')) : (o.refundNeeded && o.refundError ? msg('ordRefundBankErr', { err: o.refundError }) : '');
+    // Отменён после оплаты → яркая плашка и подтверждение возврата: через банк (refundByBank) или вручную
     const refund = o.refundNeeded
         ? '<div class="refund-flag">' + esc(msg('ordRefundNeeded')) + (o.cancelledBy ? ' <span style="font-weight:600; font-size:0.85rem;">(' + esc(msg('cancelledBy_' + o.cancelledBy)) + (o.cancelledAt ? ', ' + esc(fmtDate(o.cancelledAt)) : '') + ')</span>' : '') +
-          ' <button type="button" class="btn btn-sm" data-ord="refund">' + esc(msg(o.refundState === 'pending' ? 'ordRefundBtn' : 'ordRefundMarkBtn')) + '</button></div><div class="srv-note warn">' + esc(msg('ordRefundManual')) + '</div>'
-        : (o.refundState === 'done' ? '<div class="refund-done">✅ ' + esc(msg('st_cancelled_refunded')) + (o.refundConfirmedAt ? ' — ' + esc(fmtDate(o.refundConfirmedAt)) : '') + '</div>' : '');
+          ' <button type="button" class="btn btn-sm" data-ord="refund">' + esc(msg(o.refundState === 'pending' ? 'ordRefundBtn' : 'ordRefundMarkBtn')) + '</button>' + (o.refundByBank ? ' <button type="button" class="btn btn-sm" data-ord="refundmanual">' + esc(msg('ordRefundManualBtn')) + '</button>' : '') +
+          '</div><div class="srv-note warn">' + esc(msg(!o.refundByBank ? 'ordRefundManual' : o.refundError ? 'ordRefundBankRetry' : 'ordRefundBankNote')) + '</div>'
+        : (o.canRefundManually ? '<div style="margin-top:0.6rem;">' + act('refundmanual', 'ordRefundManualBtn') + '</div>' : '');
     const hist = (o.history || []).map(h => '• ' + esc(msg('st_' + h.key)) + ' — ' + esc(fmtDate(h.at)) + (h.note ? ' (' + esc(h.note) + ')' : '')).join('<br>');
     const field = (key, label, val, ph) => '<div class="form-group" style="margin-bottom:0.5rem;"><label style="font-size:0.8rem;">' + esc(label) + '</label><input type="text" data-field="' + key + '" value="' + esc(val || '') + '"' + (ph ? ' placeholder="' + esc(ph) + '"' : '') + '></div>';
     return '<div class="ord-card' + (o.refundNeeded ? ' refund-needed' : '') + '" data-id="' + esc(o.id) + '">' +
-        '<div class="gw-head"><strong style="color:var(--primary);">#' + esc(o.id) + '</strong><span class="ord-badge">' + esc(msg('st_' + o.display)) + '</span></div>' +
+        '<div class="gw-head"><strong style="color:var(--primary);">#' + esc(o.id) + '</strong><span class="ord-badge">' + esc(msg('st_' + o.display)) + '</span></div>' + refundTargetHtml(o) +
         '<div style="font-size:0.85rem; color:var(--text-light); margin:0.25rem 0 0.6rem;">📅 ' + esc(fmtDate(o.createdAt)) + ' · ' + esc(msg('method_' + o.method)) + ' · ' + payBadge + '</div>' +
         '<div style="font-size:0.95rem; line-height:1.6;">👤 <strong>' + esc(o.name) + '</strong> · 📞 <a href="tel:' + esc(String(o.phone).replace(/[^\d+]/g, '')) + '">' + esc(o.phone) + '</a><br>📍 ' + esc(o.address) + '<br>🛒 ' +
         (o.items || []).map(i => itemTitleHtml(i) + ' × ' + esc(i.qty)).join(', ') + '<br>💰 <strong>' + esc(money(o.totalTetri)) + '</strong></div>' +
-        '<div class="ord-stages">' + stageBtns + '</div>' + markPaid + refund + (o.stage !== 'cancelled' ? notifyBoxHtml(o, 'ord') : '') +
+        '<div class="ord-stages">' + stageBtns + '</div>' + payActs + refund + (bankNote ? '<div class="srv-note warn">' + esc(bankNote) + '</div>' : '') +
+        (o.deleteAt ? '<div class="srv-note">🗑 ' + esc(msg('ordDeleteAt', { t: fmtDate(o.deleteAt) })) + '</div>' : '') + (o.stage !== 'cancelled' ? notifyBoxHtml(o, 'ord') : '') +
         '<div class="ord-track"><div style="font-weight:600; font-size:0.9rem; margin-bottom:0.5rem;">' + esc(msg('ordTrackTitle')) + '</div>' +
         field('courier', msg('ordCourier'), t.courier) + field('code', msg('ordCode'), t.code) + field('url', msg('ordUrl'), t.url, 'https://') + field('note', msg('ordNote'), t.note) +
         '<button type="button" class="btn btn-sm" data-ord="tracking">' + esc(msg('ordSaveTrack')) + '</button></div>' +
@@ -1412,7 +1436,7 @@ function renderOrdersAdmin() {
         return;
     }
     const opts = [['active', 'fActive'], ['refund', 'fRefund'], ['pending', 'fPending'], ['shipped', 'fShipped'], ['done', 'fDone'], ['closed', 'fClosed'], ['all', 'fAll']];
-    const list = srvOrders.filter(FILTERS[srvOrdersFilter] || FILTERS.all);
+    const list = srvOrders.filter(o => (FILTERS[srvOrdersFilter] || FILTERS.all)(o) || ordPinned.has(o.id));
     const refundN = srvOrders.filter(o => o.refundNeeded).length;
     body.innerHTML = (refundN ? '<div class="refund-alert">' + esc(msg('ordRefundCount', { n: refundN })) + '</div>' : '') + '<div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center; margin:1rem 0;">' +
         '<select data-ord-filter style="padding:0.45rem 0.6rem; border-radius:0.6rem; border:1px solid var(--border);">' + opts.map(([k, l]) => '<option value="' + k + '"' + (k === srvOrdersFilter ? ' selected' : '') + '>' + esc(msg(l)) + ' (' + srvOrders.filter(FILTERS[k]).length + ')</option>').join('') + '</select>' +
@@ -1443,22 +1467,55 @@ async function refreshAdminOrders(userInitiated) {
 function replaceOrder(o) {
     const i = srvOrders.findIndex(x => x.id === o.id);
     if (i >= 0) srvOrders[i] = o; else srvOrders.unshift(o);
+    ordPinned.add(o.id);
     const card = document.querySelector('#ordersAdminBody .ord-card[data-id="' + o.id + '"]');
-    // если заказ после изменения перестал подходить под фильтр — перерисуем весь список, иначе заменим только карточку
-    if (card && (FILTERS[srvOrdersFilter] || FILTERS.all)(o)) card.outerHTML = ordCardHtml(o); else renderOrdersAdmin();
+    if (!card) { renderOrdersAdmin(); return; }
+    card.outerHTML = ordCardHtml(o);
+    updateOrderCounts();
+}
+function updateOrderCounts() {
+    const n = srvOrders.filter(x => x.refundNeeded).length, box = document.querySelector('#ordersAdminBody .refund-alert');
+    if (!!box !== n > 0) { renderOrdersAdmin(); return; }
+    if (box) box.textContent = msg('ordRefundCount', { n });
+    document.querySelectorAll('#ordersAdminBody [data-ord-filter] option').forEach(x => { x.textContent = x.textContent.replace(/\(\d+\)$/, '(' + srvOrders.filter(FILTERS[x.value]).length + ')'); });
 }
 
+// Пока запрос выполняется, кнопка выключена: двойной клик не отправит действие дважды
 async function ordAction(act, card, btn) {
+    btn.disabled = true;
+    try { await ordActionRun(act, card, btn); } catch (e) { alert(msg('serverErr')); } finally { btn.disabled = false; }
+}
+async function ordActionRun(act, card, btn) {
     const id = card && card.getAttribute('data-id');
     const A = (m, p, b) => withMaster(() => srvAdmin(m, p, b)); // в режиме env — прямой вызов
     let r;
     if (act === 'stage') r = await A('POST', '/orders/' + encodeURIComponent(id) + '/stage', { stage: btn.getAttribute('data-stage') });
-    else if (act === 'paid') r = await A('POST', '/orders/' + encodeURIComponent(id) + '/paid', {});
-    else if (act === 'refund') {
+    else if (act === 'paid') {
         const o = srvOrders.find(x => x.id === id);
-        if (!confirm(msg('ordRefundConfirm', { sum: o ? money(o.totalTetri) : '' }))) return;
-        r = await A('POST', '/orders/' + encodeURIComponent(id) + '/refund-confirm', {});
-        if (r && r.ok) toast(msg('ordRefundDone'));
+        if (o && o.status === 'review' && !confirm(msg('ordAcceptConfirm'))) return;
+        r = await A('POST', '/orders/' + encodeURIComponent(id) + '/paid', {});
+    }
+    else if (act === 'unpaid') {
+        if (!confirm(msg('ordUnmarkConfirm'))) return;
+        r = await A('POST', '/orders/' + encodeURIComponent(id) + '/unpaid', {});
+    }
+    else if (act === 'refundreset') {
+        if (!confirm(msg('rtResetConfirm'))) return;
+        r = await A('POST', '/orders/' + encodeURIComponent(id) + '/refund-reset', {});
+    }
+    else if (act === 'bankcheck') r = await A('POST', '/orders/' + encodeURIComponent(id) + '/bank-check', {});
+    else if (act === 'copytarget') { const o = srvOrders.find(x => x.id === id); if (o && o.refundTarget) copyText(o.refundTarget, 'rtCopied'); return; }
+    else if (act === 'refund' || act === 'refundmanual') {
+        const o = srvOrders.find(x => x.id === id), sum = o ? money(o.totalTetri) : '';
+        const viaBank = act === 'refund' && !!(o && o.refundByBank);
+        if (!confirm(msg(viaBank ? 'ordRefundBankConfirm' : 'ordRefundConfirm', { sum }))) return;
+        // manual: подтверждение ручного перевода никогда не запускает возврат через банк (и наоборот)
+        r = await A('POST', '/orders/' + encodeURIComponent(id) + '/refund-confirm', { manual: !viaBank });
+        if (r && r.ok) {
+            if (r.data.refundState === 'done') toast(msg('ordRefundDone'));
+            else if (r.data.refundState === 'processing') toast(msg('ordRefundBankWait'));
+            else if (r.data.refundError) alert(msg('ordRefundBankErr', { err: r.data.refundError }));
+        }
     }
     else if (act === 'notified') r = await A('POST', '/orders/' + encodeURIComponent(id) + '/notified', { by: loggedInAdminName || '' });
     else if (act === 'copy') { copyText((card.querySelector('[data-field="notice"]') || {}).value || ''); return; }
@@ -1471,7 +1528,7 @@ async function ordAction(act, card, btn) {
     const code = r.data && r.data.error;
     if (code === 'payment_not_final' || code === 'payment_invalid') alert(msg('ordPaymentNotFinal'));
     else if (code === 'bad_url') alert(msg('ordBadUrl'));
-    else if (r.status !== 401) alert(msg('serverErr'));
+    else if (r.status !== 401) alert(srvErrText(r.data));
 }
 
 /* --- уведомление клиента о принятии заказа (главные и младшие администраторы) --- */
@@ -1491,14 +1548,14 @@ function notifyBoxHtml(o, kind) {
         '<div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-top:0.5rem;"><button type="button" class="btn btn-outline btn-sm" ' + a + '="copy">' + esc(msg('ntCopy')) + '</button>' +
         '<button type="button" class="btn btn-sm" style="background:var(--green);" ' + a + '="notified">' + esc(msg('ntBtn')) + '</button></div></div>';
 }
-async function copyText(text) {
-    try { await navigator.clipboard.writeText(text); toast(msg('ntCopied')); return; } catch (e) { /* старый браузер или нет https */ }
+async function copyText(text, done = 'ntCopied') {
+    try { await navigator.clipboard.writeText(text); toast(msg(done)); return; } catch (e) { /* старый браузер или нет https */ }
     try {
         const ta = document.createElement('textarea');
         ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
         document.body.appendChild(ta); ta.select();
         const ok = document.execCommand('copy'); ta.remove();
-        toast(ok ? msg('ntCopied') : msg('ntCopyFail'));
+        toast(ok ? msg(done) : msg('ntCopyFail'));
     } catch (e) { alert(msg('ntCopyFail')); }
 }
 
@@ -1794,11 +1851,11 @@ function applyTelegramPanelMode() {
             if (act === 'sync') srvSyncProducts(false); else if (act === 'check') srvCheckGateway(btn.getAttribute('data-name'));
         } else {
             const act = btn.getAttribute('data-ord');
-            if (act === 'refresh') refreshAdminOrders(true); else if (act === 'hide') hideOrdersPanel(); else ordAction(act, btn.closest('.ord-card'), btn);
+            if (act === 'refresh') { ordPinned.clear(); refreshAdminOrders(true); } else if (act === 'hide') hideOrdersPanel(); else ordAction(act, btn.closest('.ord-card'), btn);
         }
     });
     root.addEventListener('change', e => {
-        if (e.target.matches('[data-ord-filter]')) { srvOrdersFilter = e.target.value; renderOrdersAdmin(); }
+        if (e.target.matches('[data-ord-filter]')) { srvOrdersFilter = e.target.value; ordPinned.clear(); renderOrdersAdmin(); }
         if (e.target.matches('[data-staff-filter]')) { staffOnlyNew = e.target.checked; renderStaffOrders(); }
     });
     root.addEventListener('keydown', e => {
