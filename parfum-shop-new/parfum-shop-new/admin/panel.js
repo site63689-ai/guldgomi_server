@@ -11,6 +11,7 @@
 const ACCESS = window.__access || { key: '', role: '' };
 try { delete window.__access; } catch (e) { window.__access = null; }
 const PANEL_API = location.pathname.replace(/\/+$/, '') + '/api';
+let staffSession = ''; // пропуск младшего администратора: сервер выдаёт его после входа по PIN
 
 // Любой запрос панели к серверу: токен доступа уходит в заголовке, никогда — в адресе
 async function panelFetch(path, opts, timeoutMs) {
@@ -18,7 +19,7 @@ async function panelFetch(path, opts, timeoutMs) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs || 12000);
     try {
-        const res = await fetch(PANEL_API + path, Object.assign({ signal: ctrl.signal, cache: 'no-store' }, o, { headers: Object.assign({ 'X-Access-Key': ACCESS.key }, o.headers) }));
+        const res = await fetch(PANEL_API + path, Object.assign({ signal: ctrl.signal, cache: 'no-store' }, o, { headers: Object.assign({ 'X-Access-Key': ACCESS.key }, staffSession ? { 'X-Staff-Session': staffSession } : {}, o.headers) }));
         let data = null;
         try { data = await res.json(); } catch (e) {}
         return { ok: res.ok, status: res.status, data };
@@ -267,60 +268,113 @@ function setAdminChatFilter(filter, btn) {
     renderAdminChats();
 }
 
-function selectAdminChatSession(sessionId) {
-    selectedAdminChatSessionId = sessionId;
-    const sess = (state.chatSessions || []).find(s => s.id === sessionId);
-    if (sess && sess.unreadForAdmin) {
-        sess.unreadForAdmin = false;
-        saveData();
-    } else {
+// Диалоги хранятся на сервере: их видят владелец и сотрудник, вошедший по PIN.
+// adminChats — список с последними сообщениями; переписка (chatOpen) загружается только для открытого диалога
+let adminChats = [], chatOpen = null, chatOpenTry = '', chatOpenError = '', chatsError = '', chatsLoaded = false;
+let chatsSeq = 0, chatsLoading = false, chatsAgain = false, chatsTimer = null, chatSending = false, chatReplyDraft = null;
+const chatCode = id => String(id || '').slice(-6).toUpperCase();
+const chatTabOpen = () => !!loggedInAdminRole && byId('adminView').style.display !== 'none' && byId('adminChatTab').classList.contains('active') && !document.hidden;
+const chatFetch = (method, path, body) => panelFetch('/chats' + path, { method, headers: Object.assign({ Authorization: 'Bearer ' + ACCESS.key }, body ? JSON_HEADERS : {}), body: body ? JSON.stringify(body) : undefined }, 15000);
+const chatErrText = r => (r && r.status === 401 ? msg('err_staff_session') : r && r.status === 404 ? msg('chatGone') : r && r.data && r.data.error ? srvErrText(r.data) : msg('serverErr'));
+
+// Одновременно — не больше одного запроса списка: событие во время загрузки лишь просит повторить её
+async function loadAdminChats() {
+    if (!can('adminChatTab')) return;
+    if (chatsLoading) { chatsAgain = true; return; }
+    chatsLoading = true; chatsAgain = false;
+    const n = chatsSeq;
+    let r = null;
+    try { r = await chatFetch('GET', ''); } catch (e) { r = null; }
+    chatsLoading = false;
+    if (!loggedInAdminRole) return;
+    if (n !== chatsSeq) chatsAgain = true; // пока ждали ответ, диалог изменили здесь же: этот список уже устарел
+    else {
+        if (r && r.ok && Array.isArray(r.data)) { adminChats = r.data; chatsLoaded = true; chatsError = ''; chatOpenTry = ''; } else chatsError = chatErrText(r);
         renderAdminChats();
     }
+    if (chatsAgain) { chatsAgain = false; adminChatsSoon(); }
+}
+// Несколько событий подряд — один запрос. Вкладка чатов закрыта — список загрузится при её открытии
+function adminChatsSoon() {
+    if (chatsTimer || !chatTabOpen()) return;
+    chatsTimer = setTimeout(() => { chatsTimer = null; loadAdminChats(); }, 400);
+}
+// Ответ, который пришёл позже более свежего, переписку назад не откатывает
+function takeChat(c) { if (!chatOpen || chatOpen.id !== c.id || c.lastId >= chatOpen.lastId) { chatOpen = c; chatOpenError = ''; } }
+async function loadOpenChat(s) {
+    const key = s.id + ':' + s.lastId;
+    if (chatOpenTry === key || (chatOpen && chatOpen.id === s.id && chatOpen.lastId >= s.lastId)) return;
+    chatOpenTry = key; chatOpenError = '';
+    let r = null;
+    try { r = await chatFetch('GET', '/' + encodeURIComponent(s.id)); } catch (e) { r = null; }
+    if (!loggedInAdminRole || selectedAdminChatSessionId !== s.id) return;
+    if (r && r.ok && r.data && r.data.id) takeChat(r.data);
+    // 404 — диалог удалён или сервер больше не принимает токен. Список сверяем с паузой: сразу и по кругу запрашивать нельзя
+    else { chatOpenError = chatErrText(r); if (r && r.status === 404) adminChatsSoon(); }
+    renderAdminChats();
 }
 
-function toggleSelectedChatPriority() {
+// Действие с диалогом. Возвращает true, только когда сервер его выполнил
+async function chatAction(id, action, body, silent) {
+    let r = null;
+    try { r = await chatFetch('POST', '/' + encodeURIComponent(id) + '/' + action, body || {}); } catch (e) { r = null; }
+    if (r && r.ok) {
+        chatsSeq++;
+        if (action === 'delete') adminChats = adminChats.filter(s => s.id !== id);
+        else if (r.data && r.data.id) {
+            const { messages, ...summary } = r.data;
+            adminChats = adminChats.map(s => (s.id === id ? summary : s));
+            if (selectedAdminChatSessionId === id) takeChat(r.data);
+        }
+        renderAdminChats();
+        return true;
+    }
+    if (!silent) alert(chatErrText(r));
+    if (r && r.status === 404) loadAdminChats();
+    return false;
+}
+
+function selectAdminChatSession(sessionId) {
+    selectedAdminChatSessionId = sessionId;
+    chatOpenTry = '';
+    renderAdminChats();
+}
+
+async function toggleSelectedChatPriority() {
     if (!requireAccess('adminChatTab') || !selectedAdminChatSessionId) return;
-    const sess = (state.chatSessions || []).find(s => s.id === selectedAdminChatSessionId);
+    const sess = adminChats.find(s => s.id === selectedAdminChatSessionId);
     if (!sess) return;
-    sess.priority = sess.priority === 'high' ? 'normal' : 'high';
-    logSecurityEvent('CHAT_PRIORITY', 'Чат #' + shortSessionCode(sess.id) + ' -> ' + sess.priority + ' (' + loggedInAdminName + ')');
-    saveData();
+    const priority = sess.priority === 'high' ? 'normal' : 'high';
+    if (await chatAction(sess.id, 'priority', { priority })) logSecurityEvent('CHAT_PRIORITY', 'Чат #' + chatCode(sess.id) + ' -> ' + priority + ' (' + loggedInAdminName + ')');
 }
 
-function deleteSelectedChatSession() {
+async function deleteSelectedChatSession() {
     if (!requireAccess('adminChatTab') || !selectedAdminChatSessionId) return;
-    const sess = (state.chatSessions || []).find(s => s.id === selectedAdminChatSessionId);
+    const sess = adminChats.find(s => s.id === selectedAdminChatSessionId);
     if (!sess) return;
     if (!confirm(msg('chatConfirmDelete'))) return;
-    state.chatSessions = (state.chatSessions || []).filter(s => s.id !== selectedAdminChatSessionId);
-    logSecurityEvent('CHAT_DELETE', 'Удалён чат #' + shortSessionCode(sess.id) + ' (' + loggedInAdminName + ')');
-    selectedAdminChatSessionId = null;
-    saveData();
+    if (!await chatAction(sess.id, 'delete')) return;
+    logSecurityEvent('CHAT_DELETE', 'Удалён чат #' + chatCode(sess.id) + ' (' + loggedInAdminName + ')');
     toast(msg('chatDeleted'));
 }
 
-function sendAdminMessage() {
+async function sendAdminMessage() {
     const input = byId('adminChatInput');
     const text = input.value.trim();
-    if (!text || !requireAccess('adminChatTab') || !selectedAdminChatSessionId) return;
-    const sess = (state.chatSessions || []).find(s => s.id === selectedAdminChatSessionId);
-    if (!sess) return;
-    const now = Date.now();
+    const id = selectedAdminChatSessionId;
+    if (!text || chatSending || !requireAccess('adminChatTab') || !id) return;
     const roleTag = loggedInAdminRole === 'super' ? msg('roleSuper') : (loggedInAdminRole === 'senior' ? msg('roleSenior') : msg('roleJunior'));
-    const operatorLabel = (loggedInAdminName || msg('chatOperatorPrefix')) + ' (' + roleTag + ')';
-    sess.lastActivityAt = now;
-    sess.unreadForAdmin = false;
-    sess.messages.push({
-        id: now,
-        sender: 'admin',
-        senderName: operatorLabel,
-        text,
-        time: new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        ts: now
-    });
-    if (sess.messages.length > 200) sess.messages.splice(0, sess.messages.length - 200);
-    input.value = '';
-    saveData();
+    chatSending = true;
+    // Повтор после обрыва связи уходит с тем же номером: покупатель не получит ответ дважды.
+    // Покупатель написал что-то новое — такой же текст будет уже новым ответом
+    const asked = chatOpen && chatOpen.id === id ? chatOpen.messages.reduce((n, m) => (m.sender === 'customer' ? m.id : n), 0) : 0;
+    const d = chatReplyDraft;
+    if (!d || d.id !== id || d.text !== text || d.asked !== asked) chatReplyDraft = { id, text, asked, cid: randomHex(16) };
+    // Ответ исчезает из поля только после того, как сервер его сохранил
+    const ok = await chatAction(id, 'reply', { text, cid: chatReplyDraft.cid, by: (loggedInAdminName || msg('chatOperatorPrefix')) + ' (' + roleTag + ')' });
+    chatSending = false;
+    if (ok) chatReplyDraft = null;
+    if (ok && input.value.trim() === text) input.value = '';
 }
 
 /* ---------- публикация изменений в центральную базу ---------- */
@@ -391,7 +445,7 @@ async function sendOps(ops) {
         if (!staffToken) { alert(staffError || msg('staffBad')); return null; }
     }
     const r = await staffFetch('POST', '/state/ops', body);
-    if (r.status === 401) { staffToken = ''; renderStaffOrders(); }
+    if (r.status === 401 && !(r.data && r.data.error)) { staffToken = ''; renderStaffOrders(); }
     return r;
 }
 async function publishContent() {
@@ -413,7 +467,7 @@ async function publishContent() {
     }
     const code = r && r.data && r.data.error;
     const reason = !r ? msg('pubCancelled') : r.status === 0 ? msg('pubOffline') : (code === 'section_forbidden' || r.status === 403) ? msg('pubForbidden')
-        : r.status === 401 ? msg('srvBadToken') : srvErrText(r.data);
+        : code === 'staff_session' ? msg('err_staff_session') : r.status === 401 ? msg('srvBadToken') : srvErrText(r.data);
     revertToServer();
     alert(msg('pubFailed') + '\n' + reason);
 }
@@ -611,8 +665,8 @@ function switchAdminTab(tabId, btn) {
     byId(tabId).classList.add('active');
     if (btn) btn.classList.add('active');
     if (tabId === 'adminChatTab') {
-        hydrateFromCloud();
         renderAdminChats();
+        loadAdminChats();
     }
     if (tabId === 'ordersAdminTab') { ordPinned.clear(); renderServerBoxes(); refreshAdminOrders(); }
     if (tabId === 'apiTab') { renderGatewayPanel(); loadBankTransfer(); }
@@ -654,7 +708,7 @@ function adminLoginSuccess(admin, defaultPin) {
     renderAdmin();
     fillAdminForms();
     switchAdminTab('productsTab', byId('tabProd'));
-    hydrateFromCloud();
+    loadAdminChats();
     useAccessKey();
     if (defaultPin) alert(msg('defaultPinWarn'));
 }
@@ -685,24 +739,17 @@ async function checkAdminAuth() {
     if (state.loginAttempts.lockoutUntil > Date.now()) return;
     const input = byId('adminAuthInput');
     const raw = input.value.trim();
-    const entered = raw.toLowerCase();
     input.value = '';
-    // Администраторы хранятся в базе сервера: PIN проверяет сервер, вход работает с любого устройства
-    if (SERVER_MODE && serverBase() && entered) {
-        let r = null;
-        try { r = await panelFetch('/pin-login', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ login: raw }) }, 10000); } catch (e) { r = null; }
-        if (r && r.ok && r.data && r.data.admin) { adminLoginSuccess(r.data.admin, !!r.data.admin.pinDefault); return; }
-        if (r && r.status === 401) { adminLoginFail(entered); return; }
-        if (r && r.status === 429) { alert(msg('lockedNow')); return; }
-        // сервер недоступен: проверка по данным этого устройства, как раньше (данные магазина без сервера всё равно не откроются)
-    }
-    // PIN-коды больше не лежат открытым текстом в коде страницы. С сервером их проверяет только сервер;
-    // без сервера (статичный сайт) стартовые администраторы входят по PIN по умолчанию, как раньше
-    const pinOf = a => (a.pin ? String(a.pin) : (!SERVER_MODE && (a.id === 1 || a.id === 2) ? DEFAULT_PINS[a.id - 1] : ''));
-    const emailLoginOk = a => a.email && a.email.toLowerCase() === entered && !/@example\.(com|org|net)$/.test(a.email.toLowerCase());
-    const admin = entered ? state.admins.find(a => (pinOf(a) && pinOf(a).toLowerCase() === entered) || emailLoginOk(a)) : null;
-    if (admin) adminLoginSuccess(admin, !!(pinOf(admin) && DEFAULT_PINS.includes(pinOf(admin))));
-    else adminLoginFail(entered);
+    if (!raw) return;
+    // Администраторы хранятся в базе сервера: PIN проверяет только сервер, вход работает с любого устройства
+    let r = null;
+    try { r = await panelFetch('/pin-login', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ login: raw }) }, 10000); } catch (e) { r = null; }
+    const code = r && r.data && r.data.error;
+    if (r && r.ok && r.data && r.data.admin) { staffSession = r.data.session || ''; adminLoginSuccess(r.data.admin, !!r.data.admin.pinDefault); }
+    else if (r && r.status === 401) adminLoginFail(raw);
+    else if (r && r.status === 429) alert(msg('lockedNow'));
+    else if (code === 'owner_key_required' || code === 'default_pin') alert(msg('err_' + code));
+    else alert(msg('serverErr'));
 }
 
 function logoutAdmin() {
@@ -728,7 +775,9 @@ function addNewAdmin() {
     const finalEmail = email || (name.toLowerCase().replace(/\s+/g, '') + '@example.com');
     if (state.admins.some(a => String(a.pin) === pin || (a.email || '').toLowerCase() === finalEmail)) { alert(msg('pinTaken')); return; }
     const newId = state.admins.reduce((m, a) => Math.max(m, a.id), 0) + 1;
-    state.admins.push({ id: newId, name, email: finalEmail, pin, role: role === 'senior' ? 'senior' : 'junior' });
+    const newRole = role === 'senior' ? 'senior' : 'junior';
+    // Права проверяет сервер. Товары и отзывы — обоим, настройки магазина — только старшему
+    state.admins.push({ id: newId, name, email: finalEmail, pin, role: newRole, canManageAdmins: false, canEditProducts: true, canManageReviews: true, canManageSettings: newRole === 'senior' });
     logSecurityEvent('ADMIN_ADD', 'Добавлен администратор: ' + name + ' (' + role + ')');
     saveData();
     ['newAdminName', 'newAdminEmail', 'newAdminPin'].forEach(id => { byId(id).value = ''; });
@@ -862,8 +911,7 @@ function renderAdminChats() {
     const countBadge = byId('chatSessionsCountBadge');
     if (!listEl || !msgEl) return;
 
-    pruneExpiredChatSessions(state);
-    const allSessions = Array.isArray(state.chatSessions) ? [...state.chatSessions] : [];
+    const allSessions = [...adminChats];
     allSessions.sort((a, b) => {
         if (a.priority !== b.priority) return a.priority === 'high' ? -1 : 1;
         return (Number(b.lastActivityAt) || 0) - (Number(a.lastActivityAt) || 0);
@@ -880,24 +928,23 @@ function renderAdminChats() {
     if (selectedAdminChatSessionId && !allSessions.some(s => s.id === selectedAdminChatSessionId)) {
         selectedAdminChatSessionId = null;
     }
-    if (!selectedAdminChatSessionId && filtered.length) {
-        selectedAdminChatSessionId = filtered[0].id;
-        if (filtered[0].unreadForAdmin) {
-            filtered[0].unreadForAdmin = false;
-            persist();
-            syncStateToCloud();
-        }
+    if (!selectedAdminChatSessionId && filtered.length) selectedAdminChatSessionId = filtered[0].id;
+    // Прочитанным диалог становится, только когда он действительно открыт на экране
+    const seen = allSessions.find(s => s.id === selectedAdminChatSessionId);
+    if (seen && chatTabOpen()) {
+        // ответ на «прочитано» — тот же диалог целиком, отдельно его загружать не нужно
+        if (seen.unreadForAdmin) { seen.unreadForAdmin = false; chatAction(seen.id, 'read', null, true).then(ok => { if (!ok) loadOpenChat(seen); }); } else loadOpenChat(seen);
     }
 
     if (!filtered.length) {
-        listEl.innerHTML = `<div style="text-align:center; color:var(--text-light); padding:1.5rem 0.75rem; font-size:0.88rem;">${esc(msg('chatNoSessions'))}</div>`;
+        listEl.innerHTML = `<div style="text-align:center; color:var(--text-light); padding:1.5rem 0.75rem; font-size:0.88rem;">${esc(chatsError || msg(chatsLoaded ? 'chatNoSessions' : 'ordLoading'))}</div>`;
     } else {
         const now = Date.now();
-        listEl.innerHTML = filtered.map(s => {
+        listEl.innerHTML = (chatsError ? `<div class="srv-note warn" style="margin:0.5rem;">${esc(chatsError)}</div>` : '') + filtered.map(s => {
             const isActive = s.id === selectedAdminChatSessionId;
             const isHigh = s.priority === 'high';
-            const title = (s.customerName ? s.customerName + ' ' : msg('chatGuestLabel') + ' ') + '#' + shortSessionCode(s.id);
-            const lastMsg = s.messages[s.messages.length - 1];
+            const title = (s.customerName ? s.customerName + ' ' : msg('chatGuestLabel') + ' ') + '#' + chatCode(s.id);
+            const lastMsg = s.last;
             const preview = lastMsg ? lastMsg.text : '';
             const hrsLeft = Math.max(1, Math.ceil((CHAT_TTL_MS - (now - (Number(s.lastActivityAt) || now))) / 3600000));
             return `
@@ -909,7 +956,7 @@ function renderAdminChats() {
                 <div class="chat-session-preview">${esc(preview)}</div>
                 <div class="chat-session-meta">
                     <span>⏳ ${esc(msg('chatTtlLeft', { h: hrsLeft }))}</span>
-                    ${s.unreadForAdmin ? `<span style="background:var(--red); color:#fff; padding:1px 6px; border-radius:999px; font-weight:600;">${esc(msg('chatUnreadBadge'))}</span>` : `<span>${esc(lastMsg ? lastMsg.time : '')}</span>`}
+                    ${s.unreadForAdmin ? `<span style="background:var(--red); color:#fff; padding:1px 6px; border-radius:999px; font-weight:600;">${esc(msg('chatUnreadBadge'))}</span>` : `<span>${esc(lastMsg ? chatTime(lastMsg.ts) : '')}</span>`}
                 </div>
             </div>`;
         }).join('');
@@ -927,7 +974,7 @@ function renderAdminChats() {
     if (inputAreaEl) inputAreaEl.style.display = 'flex';
     const isHigh = activeSess.priority === 'high';
     const hrsLeft = Math.max(1, Math.ceil((CHAT_TTL_MS - (Date.now() - (Number(activeSess.lastActivityAt) || Date.now()))) / 3600000));
-    byId('adminActiveSessionTitle').textContent = (activeSess.customerName ? activeSess.customerName + ' ' : msg('chatGuestLabel') + ' ') + '#' + shortSessionCode(activeSess.id);
+    byId('adminActiveSessionTitle').textContent = (activeSess.customerName ? activeSess.customerName + ' ' : msg('chatGuestLabel') + ' ') + '#' + chatCode(activeSess.id);
     const activeBadge = byId('adminActiveSessionBadge');
     activeBadge.className = 'priority-badge ' + (isHigh ? 'priority-high' : 'priority-normal');
     activeBadge.textContent = isHigh ? msg('high') : msg('normal');
@@ -937,7 +984,11 @@ function renderAdminChats() {
     toggleBtn.className = 'btn-priority-toggle ' + (isHigh ? 'normal' : 'important');
     toggleBtn.textContent = isHigh ? msg('chatMakeNormal') : msg('chatMakeHigh');
 
-    msgEl.innerHTML = activeSess.messages.map(m => {
+    if (!chatOpen || chatOpen.id !== activeSess.id) {
+        msgEl.innerHTML = `<div style="margin:auto; text-align:center; color:var(--text-light); padding:2rem;">${esc(chatOpenError || msg('ordLoading'))}</div>`;
+        return;
+    }
+    msgEl.innerHTML = chatOpen.messages.map(m => {
         let badge = '';
         if (m.aiAnalysis) {
             const mHigh = m.aiAnalysis.priority === 'high';
@@ -946,11 +997,13 @@ function renderAdminChats() {
         const cls = m.sender === 'ai' ? 'ai' : (m.sender === 'admin' ? 'operator' : 'customer');
         const senderLabel = m.sender === 'ai'
             ? msg('aiLabel')
-            : (m.sender === 'admin' ? (m.senderName || msg('chatOperatorPrefix')) : (m.senderName || msg('chatGuestLabel')));
-        return `<div class="chat-msg ${cls}">${badge}<div class="chat-sender-tag"><span>${esc(senderLabel)}</span><span>${esc(m.time || '')}</span></div><div>${esc(m.text)}</div></div>`;
+            : (m.sender === 'admin' ? (m.senderName || msg('chatOperatorPrefix')) : (m.senderName || activeSess.customerName || msg('chatGuestLabel')));
+        return `<div class="chat-msg ${cls}">${badge}<div class="chat-sender-tag"><span>${esc(senderLabel)}</span><span>${esc(chatTime(m.ts))}</span></div><div>${esc(m.text)}</div></div>`;
     }).join('');
     msgEl.scrollTop = msgEl.scrollHeight;
 }
+
+const CHAT_TTL_MS = 48 * 60 * 60 * 1000; // столько диалог без новых сообщений хранится на сервере (src/chat-store.js)
 
 /* ---------- товары ---------- */
 function openProductModal(id) {
@@ -1361,29 +1414,86 @@ async function srvCheckGateway(name) {
 const money = t => (Number(t) / 100).toFixed(2) + ' ₾';
 const fmtDate = iso => { try { return new Date(iso).toLocaleString(); } catch (e) { return ''; } };
 const FILTERS = {
-    active: o => !['delivered', 'cancelled', 'failed', 'refunded', 'pending_payment'].includes(o.display),
+    // «Доставлен», но деньги не отмечены, — ещё в работе: такой заказ нельзя потерять из виду
+    active: o => o.deliveredUnpaid || !['delivered', 'cancelled', 'failed', 'refunded', 'pending_payment'].includes(o.display),
     refund: o => !!o.refundNeeded,
     pending: o => ['pending_payment', 'review'].includes(o.display),
     shipped: o => o.display === 'shipped',
     done: o => o.display === 'delivered',
     closed: o => ['cancelled', 'failed', 'refunded', 'cancelled_refund_pending', 'cancelled_refunded'].includes(o.display),
-    all: () => true
+    all: () => true,
+    archive: () => false // архив — отдельный список, его присылает сервер по запросу
 };
+// Архив: оплаченные и доставленные заказы. Загружается при выборе фильтра и по поиску
+const emptyArch = () => ({ q: '', total: 0, orders: [], loading: false, error: '', missed: false });
+let arch = emptyArch(), archNext = null;
+const ordById = id => srvOrders.find(x => x.id === id) || arch.orders.find(x => x.id === id);
+async function loadArchive(raw) {
+    const q = String(raw || '').trim().slice(0, 60);
+    if (arch.loading) { archNext = q; return; } // поиск во время загрузки выполнится сразу после неё
+    const cur = arch = Object.assign(emptyArch(), { q, loading: true });
+    archNext = null;
+    renderArchive();
+    try {
+        const r = await withMaster(() => srvAdmin('GET', '/orders/archive' + (q ? '?q=' + encodeURIComponent(q) : '')));
+        if (r && r.ok && r.data && Array.isArray(r.data.orders)) { cur.orders = r.data.orders; cur.total = r.data.total; scheduleOrdersHide(); }
+        else if (r) cur.error = msg('serverErr');
+        else cur.missed = true; // ввод пароля отменили: архив не пуст, он не загружен
+    } catch (e) { cur.error = msg('serverErr'); }
+    cur.loading = false;
+    if (arch !== cur) return; // тем временем список заказов скрыли
+    if (archNext !== null && archNext !== q) return loadArchive(archNext);
+    renderArchive();
+}
+// Перерисовка не стирает то, что администратор набирает в поиске
+function renderArchive() {
+    const find = () => document.querySelector('#ordersAdminBody [data-arch-q]');
+    const old = find(), typed = old ? old.value : null, focused = !!old && document.activeElement === old;
+    renderOrdersAdmin();
+    const inp = find();
+    if (!inp || typed === null) return;
+    inp.value = typed;
+    if (focused) { inp.focus(); inp.setSelectionRange(typed.length, typed.length); }
+}
+function archiveHtml() {
+    const note = arch.error || (arch.loading ? msg('ordLoading') : arch.missed ? msg('archMissed') : !arch.orders.length ? msg(arch.q ? 'archNotFound' : 'archEmpty') : arch.total > arch.orders.length ? msg('archShown', { n: arch.orders.length, total: arch.total }) : msg('archTotal', { total: arch.total }));
+    return '<div class="srv-note">' + esc(msg('archHint')) + '</div><div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin:0.75rem 0;">' +
+        '<input type="search" data-arch-q value="' + esc(arch.q) + '" placeholder="' + esc(msg('archPh')) + '" aria-label="' + esc(msg('archPh')) + '" style="flex:1; min-width:200px; padding:0.55rem 0.8rem; border-radius:0.6rem; border:1px solid var(--border);">' +
+        '<button type="button" class="btn btn-sm" data-ord="archsearch">' + esc(msg('archFind')) + '</button></div><p class="srv-note' + (arch.error ? ' warn' : '') + '">' + esc(note) + '</p>' + arch.orders.map(ordCardHtml).join('');
+}
 
 // Заказы, которые администратор только что изменил: остаются на экране вместе с кнопками, даже если больше не подходят под фильтр
 // (например, «Активные» → «Доставлен»). Список очищается при смене фильтра, кнопкой «Обновить» и при открытии вкладки
 const ordPinned = new Set();
 
-// Куда вернуть деньги: крупно, сразу под номером заказа, с кнопкой «Скопировать»
+// Куда вернуть деньги: сразу под номером заказа. В списке видны только последние 4 знака; полный номер сервер отдаёт
+// по нажатию, каждый просмотр записывается, через 2 минуты номер снова скрывается
+const shownTargets = new Map();
 const groupNumber = (m, v) => (m === 'phone' ? v : String(v).replace(/(.{4})(?=.)/g, '$1 '));
+async function revealTarget(id) {
+    if (shownTargets.has(id)) return shownTargets.get(id);
+    const r = await withMaster(() => srvAdmin('POST', '/orders/' + encodeURIComponent(id) + '/refund-target', {}));
+    if (!r) return null;
+    if (!r.ok || !r.data || !r.data.target) { if (r.status !== 401) alert(srvErrText(r.data)); return null; }
+    shownTargets.set(id, r.data.target);
+    setTimeout(() => { shownTargets.delete(id); redrawCard(id); }, 120000);
+    redrawCard(id);
+    return r.data.target;
+}
+function redrawCard(id) {
+    const o = ordById(id), card = document.querySelector('#ordersAdminBody .ord-card[data-id="' + id + '"]');
+    if (!o || !card || card.contains(document.activeElement) && /input|textarea/i.test(document.activeElement.tagName)) return;
+    card.outerHTML = ordCardHtml(o);
+}
 function refundTargetHtml(o) {
     const active = o.refundNeeded || o.refundState === 'processing' || o.refundState === 'done';
-    if (!active && !(o.stage === 'cancelled' && o.refundTarget)) return '';
+    if (!active && !(o.stage === 'cancelled' && o.hasRefundTarget)) return '';
     const st = o.refundState === 'done' ? 'rs_done_' + (o.refundVia === 'bank' ? 'bank' : 'manual') : o.refundState === 'processing' ? 'rs_processing' : active ? 'rs_pending' : 'rs_claim';
     const when = o.refundState === 'done' ? o.refundConfirmedAt : o.refundState === 'processing' ? o.refundRequestedAt : null;
+    const full = o.hasRefundTarget ? shownTargets.get(o.id) : '';
     return '<div class="refund-target"><div class="rt-state">' + esc(msg(st)) + (when ? ' — ' + esc(fmtDate(when)) : '') + '</div>' +
-        (o.refundTarget ? '<div class="rt-label">' + esc(msg((o.refundByBank && !o.refundError) || o.refundState === 'processing' || o.refundVia === 'bank' ? 'rtTitleBank' : 'rtTitle')) + ': <strong>' + esc(msg('rt_' + o.refundMethod)) + '</strong></div><div class="rt-row"><span class="rt-number">' + esc(groupNumber(o.refundMethod, o.refundTarget)) + '</span>' +
-            '<button type="button" class="btn btn-sm" data-ord="copytarget">' + esc(msg('rtCopy')) + '</button>' +
+        (o.refundMethod && o.refundTail ? '<div class="rt-label">' + esc(msg((o.refundByBank && !o.refundError) || o.refundState === 'processing' || o.refundVia === 'bank' ? 'rtTitleBank' : 'rtTitle')) + ': <strong>' + esc(msg('rt_' + o.refundMethod)) + '</strong></div><div class="rt-row"><span class="rt-number">' + esc(full ? groupNumber(o.refundMethod, full) : '•••• ' + o.refundTail) + '</span>' +
+            (o.hasRefundTarget ? (full ? '' : '<button type="button" class="btn btn-sm" data-ord="showtarget">' + esc(msg('rtShow')) + '</button>') + '<button type="button" class="btn btn-sm" data-ord="copytarget">' + esc(msg('rtCopy')) + '</button>' : '') +
             (o.canResetRefund ? '<button type="button" class="btn btn-outline btn-sm" data-ord="refundreset">' + esc(msg('rtReset')) + '</button>' : '') + '</div>' +
             (o.refundUnverified && o.refundState !== 'done' && (!o.refundByBank || o.refundError) ? '<div class="srv-note warn">' + esc(msg('rtUnverified')) + '</div>' : '')
             : (o.refundNeeded ? '<div class="rt-label">' + esc(msg('rtNone')) + '</div>' : '')) + '</div>';
@@ -1418,7 +1528,8 @@ function ordCardHtml(o) {
         '<div style="font-size:0.95rem; line-height:1.6;">👤 <strong>' + esc(o.name) + '</strong> · 📞 <a href="tel:' + esc(String(o.phone).replace(/[^\d+]/g, '')) + '">' + esc(o.phone) + '</a><br>📍 ' + esc(o.address) + '<br>🛒 ' +
         (o.items || []).map(i => itemTitleHtml(i) + ' × ' + esc(i.qty)).join(', ') + '<br>💰 <strong>' + esc(money(o.totalTetri)) + '</strong></div>' +
         '<div class="ord-stages">' + stageBtns + '</div>' + payActs + refund + (bankNote ? '<div class="srv-note warn">' + esc(bankNote) + '</div>' : '') +
-        (o.deleteAt ? '<div class="srv-note">🗑 ' + esc(msg('ordDeleteAt', { t: fmtDate(o.deleteAt) })) + '</div>' : '') + (o.stage !== 'cancelled' ? notifyBoxHtml(o, 'ord') : '') +
+        (o.deliveredUnpaid ? '<div class="srv-note warn">' + esc(msg(o.deliveredByCustomer ? 'ordGotUnpaid' : 'ordDeliveredUnpaid')) + '</div>' : '') +
+        (o.archivedAt ? '<div class="srv-note">🗄 ' + esc(msg('ordArchived', { t: fmtDate(o.archivedAt) })) + '</div>' : o.archiveAt ? '<div class="srv-note">🗄 ' + esc(msg('ordArchiveAt', { t: fmtDate(o.archiveAt) })) + '</div>' : '') + (o.stage !== 'cancelled' ? notifyBoxHtml(o, 'ord') : '') +
         '<div class="ord-track"><div style="font-weight:600; font-size:0.9rem; margin-bottom:0.5rem;">' + esc(msg('ordTrackTitle')) + '</div>' +
         field('courier', msg('ordCourier'), t.courier) + field('code', msg('ordCode'), t.code) + field('url', msg('ordUrl'), t.url, 'https://') + field('note', msg('ordNote'), t.note) +
         '<button type="button" class="btn btn-sm" data-ord="tracking">' + esc(msg('ordSaveTrack')) + '</button></div>' +
@@ -1435,17 +1546,17 @@ function renderOrdersAdmin() {
             (srvOrdersError ? '<div class="srv-note warn">' + esc(srvOrdersError) + '</div>' : '') + '</div>';
         return;
     }
-    const opts = [['active', 'fActive'], ['refund', 'fRefund'], ['pending', 'fPending'], ['shipped', 'fShipped'], ['done', 'fDone'], ['closed', 'fClosed'], ['all', 'fAll']];
+    const opts = [['active', 'fActive'], ['refund', 'fRefund'], ['pending', 'fPending'], ['shipped', 'fShipped'], ['done', 'fDone'], ['closed', 'fClosed'], ['all', 'fAll'], ['archive', 'fArchive']];
     const list = srvOrders.filter(o => (FILTERS[srvOrdersFilter] || FILTERS.all)(o) || ordPinned.has(o.id));
     const refundN = srvOrders.filter(o => o.refundNeeded).length;
     body.innerHTML = (refundN ? '<div class="refund-alert">' + esc(msg('ordRefundCount', { n: refundN })) + '</div>' : '') + '<div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center; margin:1rem 0;">' +
-        '<select data-ord-filter style="padding:0.45rem 0.6rem; border-radius:0.6rem; border:1px solid var(--border);">' + opts.map(([k, l]) => '<option value="' + k + '"' + (k === srvOrdersFilter ? ' selected' : '') + '>' + esc(msg(l)) + ' (' + srvOrders.filter(FILTERS[k]).length + ')</option>').join('') + '</select>' +
+        '<select data-ord-filter style="padding:0.45rem 0.6rem; border-radius:0.6rem; border:1px solid var(--border);">' + opts.map(([k, l]) => '<option value="' + k + '"' + (k === srvOrdersFilter ? ' selected' : '') + '>' + esc(msg(l)) + (k === 'archive' ? '' : ' (' + srvOrders.filter(FILTERS[k]).length + ')') + '</option>').join('') + '</select>' +
         '<button type="button" class="btn btn-outline btn-sm" data-ord="refresh">' + esc(msg('ordRefresh')) + '</button>' + (isPanel() ? '<button type="button" class="btn btn-outline btn-sm" data-ord="hide">' + esc(msg('pnHideOrders')) + '</button>' : '') + '</div>' +
         (srvOrdersError ? '<div class="srv-note warn">' + esc(srvOrdersError) + '</div>' : '') +
-        (srvOrdersLoading && !srvOrders.length ? '<p class="srv-note">' + esc(msg('ordLoading')) + '</p>' : (list.length ? list.map(ordCardHtml).join('') : '<p class="srv-note">' + esc(msg('ordNone')) + '</p>'));
+        (srvOrdersFilter === 'archive' ? archiveHtml() : srvOrdersLoading && !srvOrders.length ? '<p class="srv-note">' + esc(msg('ordLoading')) + '</p>' : (list.length ? list.map(ordCardHtml).join('') : '<p class="srv-note">' + esc(msg('ordNone')) + '</p>'));
 }
 
-function hideOrdersPanel() { srvOrders = []; srvOrdersLoaded = false; srvOrdersError = ''; clearTimeout(ordersHideTimer); renderOrdersAdmin(); }
+function hideOrdersPanel() { arch = emptyArch(); archNext = null; if (srvOrdersFilter === 'archive') srvOrdersFilter = 'active'; shownTargets.clear(); srvOrders = []; srvOrdersLoaded = false; srvOrdersError = ''; clearTimeout(ordersHideTimer); renderOrdersAdmin(); }
 // Защищённый режим: заказы сами скрываются через 3 минуты без действий
 function scheduleOrdersHide() { clearTimeout(ordersHideTimer); if (isPanel()) ordersHideTimer = setTimeout(hideOrdersPanel, 180000); }
 
@@ -1465,8 +1576,10 @@ async function refreshAdminOrders(userInitiated) {
 }
 
 function replaceOrder(o) {
+    if (!o.refundNeeded && o.refundState !== 'processing') shownTargets.delete(o.id);
+    arch.orders = arch.orders.map(x => (x.id === o.id ? o : x));
     const i = srvOrders.findIndex(x => x.id === o.id);
-    if (i >= 0) srvOrders[i] = o; else srvOrders.unshift(o);
+    if (i >= 0) srvOrders[i] = o; else if (!o.archivedAt) srvOrders.unshift(o); // заказ из архива снова в работе
     ordPinned.add(o.id);
     const card = document.querySelector('#ordersAdminBody .ord-card[data-id="' + o.id + '"]');
     if (!card) { renderOrdersAdmin(); return; }
@@ -1489,9 +1602,10 @@ async function ordActionRun(act, card, btn) {
     const id = card && card.getAttribute('data-id');
     const A = (m, p, b) => withMaster(() => srvAdmin(m, p, b)); // в режиме env — прямой вызов
     let r;
+    if (act === 'archsearch') { await loadArchive((document.querySelector('#ordersAdminBody [data-arch-q]') || {}).value); return; }
     if (act === 'stage') r = await A('POST', '/orders/' + encodeURIComponent(id) + '/stage', { stage: btn.getAttribute('data-stage') });
     else if (act === 'paid') {
-        const o = srvOrders.find(x => x.id === id);
+        const o = ordById(id);
         if (o && o.status === 'review' && !confirm(msg('ordAcceptConfirm'))) return;
         r = await A('POST', '/orders/' + encodeURIComponent(id) + '/paid', {});
     }
@@ -1504,9 +1618,10 @@ async function ordActionRun(act, card, btn) {
         r = await A('POST', '/orders/' + encodeURIComponent(id) + '/refund-reset', {});
     }
     else if (act === 'bankcheck') r = await A('POST', '/orders/' + encodeURIComponent(id) + '/bank-check', {});
-    else if (act === 'copytarget') { const o = srvOrders.find(x => x.id === id); if (o && o.refundTarget) copyText(o.refundTarget, 'rtCopied'); return; }
+    else if (act === 'showtarget') { await revealTarget(id); return; }
+    else if (act === 'copytarget') { const t = await revealTarget(id); if (t) copyText(t, 'rtCopied'); return; }
     else if (act === 'refund' || act === 'refundmanual') {
-        const o = srvOrders.find(x => x.id === id), sum = o ? money(o.totalTetri) : '';
+        const o = ordById(id), sum = o ? money(o.totalTetri) : '';
         const viaBank = act === 'refund' && !!(o && o.refundByBank);
         if (!confirm(msg(viaBank ? 'ordRefundBankConfirm' : 'ordRefundConfirm', { sum }))) return;
         // manual: подтверждение ручного перевода никогда не запускает возврат через банк (и наоборот)
@@ -1598,6 +1713,7 @@ async function refreshStaffOrders() {
         const r = await staffFetch('GET', '/orders');
         code = r.status;
         if (r.ok && Array.isArray(r.data)) { staffOrders = r.data; staffError = ''; }
+        else if (r.data && r.data.error === 'staff_session') { staffOrders = []; staffError = msg('err_staff_session'); }
         else if (r.status === 401) { staffToken = ''; staffOrders = []; staffError = msg('staffBad'); }
         else staffError = msg('serverErr');
     } catch (e) { staffError = msg('serverErr'); }
@@ -1623,6 +1739,7 @@ async function staffAction(act, btn) {
         try {
             const r = await staffFetch('POST', '/orders/' + encodeURIComponent(id) + '/notified', { by: loggedInAdminName || '' });
             if (r.ok && r.data) { const i = staffOrders.findIndex(x => x.id === id); if (i >= 0) staffOrders[i] = r.data; toast(msg('ntSent')); renderStaffOrders(); }
+            else if (r.data && r.data.error === 'staff_session') alert(msg('err_staff_session'));
             else if (r.status === 401) { staffToken = ''; staffError = msg('staffBad'); renderStaffOrders(); }
             else alert(msg('serverErr'));
         } catch (e) { alert(msg('serverErr')); }
@@ -1851,14 +1968,15 @@ function applyTelegramPanelMode() {
             if (act === 'sync') srvSyncProducts(false); else if (act === 'check') srvCheckGateway(btn.getAttribute('data-name'));
         } else {
             const act = btn.getAttribute('data-ord');
-            if (act === 'refresh') { ordPinned.clear(); refreshAdminOrders(true); } else if (act === 'hide') hideOrdersPanel(); else ordAction(act, btn.closest('.ord-card'), btn);
+            if (act === 'refresh') { ordPinned.clear(); if (srvOrdersFilter === 'archive') loadArchive(arch.q); else refreshAdminOrders(true); } else if (act === 'hide') hideOrdersPanel(); else ordAction(act, btn.closest('.ord-card'), btn);
         }
     });
     root.addEventListener('change', e => {
-        if (e.target.matches('[data-ord-filter]')) { srvOrdersFilter = e.target.value; ordPinned.clear(); renderOrdersAdmin(); }
+        if (e.target.matches('[data-ord-filter]')) { srvOrdersFilter = e.target.value; ordPinned.clear(); if (srvOrdersFilter === 'archive') loadArchive(''); else renderOrdersAdmin(); }
         if (e.target.matches('[data-staff-filter]')) { staffOnlyNew = e.target.checked; renderStaffOrders(); }
     });
     root.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && e.target.matches && e.target.matches('[data-arch-q]')) loadArchive(e.target.value);
         if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('srv-token-input')) srvConnect(e.target.value);
         if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('staff-token-input')) { const b = e.target.closest('.srv-box').querySelector('[data-staff="connect"]'); if (b) staffAction('connect', b); }
     });
@@ -1894,7 +2012,7 @@ async function exportStandaloneSite() {
         html = await res.text();
     } catch (e) { alert(msg('serverErr')); return; }
 
-    const pub = Object.assign(extractContent(state), { chatSessions: [], messages: [], customerOrders: [] });
+    const pub = Object.assign(extractContent(state), { customerOrders: [] });
     pub.reviews = pub.reviews.filter(r => r.approved); // файл предназначен для публикации
     const json = JSON.stringify(pub, null, 2).replace(/</g, '\\u003c');
     html = html.replace(/<script id="serverStateScript">[\s\S]*?<\/script>\s*/, '')
@@ -1911,7 +2029,7 @@ async function exportStandaloneSite() {
 /* ---------- подключение к витрине ----------
  * Витрина о панели ничего не знает. Панель сама дополняет её функции: сначала выполняется код витрины, затем — панели. */
 (function attachToShop() {
-    const shop = { normalizeState, persist, applyTranslations, changeLanguage, switchView, pullState, onOrderEvent, refreshServerOrders, hydrateFromCloud, startLiveSync };
+    const shop = { normalizeState, persist, applyTranslations, changeLanguage, switchView, pullState, onOrderEvent, refreshServerOrders, startLiveSync };
 
     normalizeState = s => normalizeDevice(shop.normalizeState(s));
 
@@ -1929,7 +2047,6 @@ async function exportStandaloneSite() {
         persist();
         renderPublic();
         if (loggedInAdminRole) renderAdmin();
-        syncStateToCloud();
         try { srvAutoSync(); } catch (e) { /* сервер не подключён */ }
         queuePublish();
     };
@@ -1958,7 +2075,7 @@ async function exportStandaloneSite() {
         if (awOpen) awToggle(false);
         byId('awRoot').hidden = true; // помощник для покупателей в панели не нужен
         updateLockoutUI();
-        if (loggedInAdminRole) hydrateFromCloud();
+        if (loggedInAdminRole) loadAdminChats();
         window.scrollTo(0, 0);
     };
 
@@ -1979,47 +2096,12 @@ async function exportStandaloneSite() {
     onOrderEvent = function (d) { if (loggedInAdminRole) adminOrdersSoon(); return shop.onOrderEvent(d); };
     refreshServerOrders = function () { if (loggedInAdminRole) adminOrdersSoon(); return shop.refreshServerOrders(); };
 
-    hydrateFromCloud = async function () {
-        await shop.hydrateFromCloud();
-        if (!supabaseClient || !loggedInAdminRole) return;
-        try {
-            const { data: orderRows, error: ordersErr } = await supabaseClient
-                .from('orders')
-                .select('*')
-                .order('created_at', { ascending: false })
-                .limit(100);
-
-            if (!ordersErr && Array.isArray(orderRows) && orderRows.length) {
-                const cloudOrders = orderRows.map(r => ({
-                    id: r.id,
-                    name: r.customer_name || '',
-                    phone: r.phone || '',
-                    address: r.address || '',
-                    items: Array.isArray(r.items) ? r.items : [],
-                    total: Number(r.total || 0),
-                    method: r.method || 'courier',
-                    status: LEGACY_STATUS[r.status] || r.status || 'new',
-                    time: r.created_at_label || ''
-                }));
-                const byIdMap = new Map();
-                (state.customerOrders || []).forEach(o => byIdMap.set(String(o.id), o));
-                cloudOrders.forEach(o => {
-                    if (!byIdMap.has(String(o.id))) byIdMap.set(String(o.id), o);
-                });
-                state.customerOrders = Array.from(byIdMap.values());
-                try { localStorage.setItem(ORDERS_KEY, JSON.stringify(state.customerOrders)); } catch (e) {}
-            }
-            renderCustomerOrders();
-        } catch (e) { console.error('Supabase orders error:', e); }
-        renderAdmin();
-        fillAdminForms();
-    };
-
     // Закрытые настройки изменил другой администратор — перечитываем их
     let bound = false;
     const bindPrivate = () => {
         if (bound || !liveSource) return;
         bound = true;
+        liveSource.addEventListener('chat', adminChatsSoon);
         liveSource.addEventListener('private', () => {
             if (!pendingPrivate && isMainAdmin() && gateOpen()) loadPrivate().then(v => { if (v) refreshPrivateUi(); });
         });
@@ -2031,13 +2113,9 @@ async function exportStandaloneSite() {
 })();
 
 /* ---------- запуск ---------- */
-let shownChats = 0;
-setInterval(() => { // просроченные чаты удаляет витрина — убираем их и из списка
-    if (loggedInAdminRole && state.chatSessions.length !== shownChats) { shownChats = state.chatSessions.length; renderAdminChats(); }
-}, 60 * 1000);
-setInterval(() => {
-    if (loggedInAdminRole && byId('adminView').style.display !== 'none' && byId('adminChatTab').classList.contains('active')) hydrateFromCloud();
-}, 12 * 1000);
+// Страховка для чатов: пока вкладка открыта, сверяемся с сервером, даже если мгновенные обновления не дошли
+setInterval(() => { if (chatTabOpen()) loadAdminChats(); }, 20 * 1000);
+document.addEventListener('visibilitychange', () => { if (chatTabOpen()) loadAdminChats(); });
 
 (function start() {
     // Кнопка возврата в панель — только на этой странице
