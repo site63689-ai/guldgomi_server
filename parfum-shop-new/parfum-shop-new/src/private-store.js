@@ -15,6 +15,8 @@ const ROLES = ['super', 'senior', 'junior'];
 const PIN_RE = /^\d{4,6}$/;
 const DEFAULT_PINS = ['7777', '8888'];
 const PERMS = ['canManageAdmins', 'canEditProducts', 'canManageReviews', 'canManageSettings'];
+// Права роли: действуют, если в запросе они не указаны явно
+const ROLE_PERMS = { super: PERMS, senior: ['canEditProducts', 'canManageReviews', 'canManageSettings'], junior: ['canEditProducts', 'canManageReviews'] };
 const SETTING_KEYS = ['tgToken', 'tgChatId', 'tgAlerts', 'adminCard', 'apiKey'];
 const MAX_ADMINS = 50;
 
@@ -42,12 +44,12 @@ function makePrivateStore(db, { onChange = () => {} } = {}) {
     if (!row) return { version: 0, updatedAt: null, doc: { admins: [], settings: {} } };
     let doc;
     try { doc = JSON.parse(row.doc); } catch (e) { doc = {}; }
-    return { version: row.version, updatedAt: row.updated_at, doc: { admins: Array.isArray(doc.admins) ? doc.admins : [], settings: doc.settings && typeof doc.settings === 'object' ? doc.settings : {}, ...(doc.seeded === true ? { seeded: true } : {}) } };
+    return { version: row.version, updatedAt: row.updated_at, doc: { admins: Array.isArray(doc.admins) ? doc.admins : [], settings: doc.settings && typeof doc.settings === 'object' ? doc.settings : {}, ...(doc.seeded === true ? { seeded: true } : {}), ...(doc.perms === 1 ? { perms: 1 } : {}) } };
   }
 
   // Запись: одна транзакция + проверочное чтение — изменение именно в базе, а не во временной памяти
-  function save(doc, expectVersion) {
-    const json = JSON.stringify(doc);
+  function save(content, expectVersion) {
+    const json = JSON.stringify({ ...content, perms: 1 });
     db.exec('BEGIN IMMEDIATE');
     let version;
     try {
@@ -77,6 +79,9 @@ function makePrivateStore(db, { onChange = () => {} } = {}) {
     return { v: cur.version, updatedAt: cur.updatedAt, admins: cur.doc.admins.map(publicAdmin), settings, ...(cur.doc.seeded ? { seeded: true } : {}) };
   }
 
+  // Прежняя панель не ставила отметок о правах вообще: ни одной отметки — действуют права роли
+  const withRolePerms = a => (a && typeof a === 'object' && !PERMS.some(p => a[p]) ? { ...a, ...Object.fromEntries(PERMS.map(p => [p, undefined])) } : a);
+
   function cleanAdmin(raw, prev, pins) {
     if (!raw || typeof raw !== 'object') throw new HttpError(400, 'bad_admin', 'Некорректные данные администратора');
     const id = Number(raw.id);
@@ -85,7 +90,7 @@ function makePrivateStore(db, { onChange = () => {} } = {}) {
     if (!name) throw new HttpError(400, 'bad_admin', 'Укажите имя администратора');
     const role = ROLES.includes(raw.role) ? raw.role : 'junior';
     const a = { id, name, email: str(raw.email, 120).toLowerCase(), role };
-    for (const p of PERMS) a[p] = raw[p] === true;
+    for (const p of PERMS) a[p] = raw[p] === undefined ? ROLE_PERMS[role].includes(p) : raw[p] === true;
     const pin = raw.pin == null ? '' : String(raw.pin).trim();
     if (pin) {
       if (!PIN_RE.test(pin)) throw new HttpError(400, 'bad_pin', 'PIN — от 4 до 6 цифр');
@@ -116,7 +121,7 @@ function makePrivateStore(db, { onChange = () => {} } = {}) {
     if (cur.doc.admins.length && !cur.doc.seeded) throw new HttpError(409, 'already_initialized', 'Администраторы уже хранятся на сервере');
     const b = body && typeof body === 'object' ? body : {};
     const pins = new Set();
-    const admins = (Array.isArray(b.admins) ? b.admins : []).slice(0, MAX_ADMINS).map(a => cleanAdmin(a, null, pins));
+    const admins = (Array.isArray(b.admins) ? b.admins : []).slice(0, MAX_ADMINS).map(a => cleanAdmin(withRolePerms(a), null, pins));
     validateAll(admins);
     const settings = {};
     const src = b.settings && typeof b.settings === 'object' ? b.settings : {};
@@ -153,21 +158,32 @@ function makePrivateStore(db, { onChange = () => {} } = {}) {
     return save({ admins, settings }, cur.version);
   }
 
-  /** Вход: PIN (сравнение хэшей) или email — как было в браузере. Возвращает администратора без секретов или null */
+  /** Вход: только PIN (сравнение хэшей). Email — не секрет, по нему войти нельзя. Возвращает администратора без секретов или null */
   function verifyLogin(input) {
-    const entered = String(input == null ? '' : input).trim().toLowerCase();
-    if (!entered || entered.length > 120) return null;
-    const admins = load().doc.admins;
+    const entered = String(input == null ? '' : input).trim();
+    if (!PIN_RE.test(entered)) return null;
     let found = null;
-    for (const a of admins) {
+    for (const a of load().doc.admins) {
       // проверяем всех (а не до первого совпадения), чтобы время ответа не подсказывало, есть ли такой PIN
-      const pinOk = PIN_RE.test(entered) && a.pinHash && crypto.timingSafeEqual(Buffer.from(hashPin(entered, a.pinSalt), 'hex'), Buffer.from(a.pinHash, 'hex'));
-      // Вход по email — как раньше, кроме адресов-заглушек @example.com: они видны в коде страницы всем
-      const emailOk = a.email && a.email === entered && !/@example\.(com|org|net)$/.test(a.email);
-      if (!found && (pinOk || emailOk)) found = a;
+      const ok = a.pinHash && crypto.timingSafeEqual(Buffer.from(hashPin(entered, a.pinSalt), 'hex'), Buffer.from(a.pinHash, 'hex'));
+      if (!found && ok) found = a;
     }
     return found ? publicAdmin(found) : null;
   }
+  /** Для пропуска сотрудника (staff-session.js): текущие права и отметка, которая меняется вместе с PIN */
+  function findAdmin(id) {
+    const a = load().doc.admins.find(x => x.id === Number(id));
+    return a ? { ...publicAdmin(a), stamp: String(a.pinHash || '') } : null;
+  }
+
+  // Прежняя панель создавала младших администраторов без отметок о правах, а проверял их только браузер. Теперь права
+  // проверяет сервер: один раз выдаём таким администраторам права их роли (товары и отзывы), чтобы они не потеряли доступ
+  (function fixOldPerms() {
+    const cur = load();
+    if (!cur.version || cur.doc.perms === 1) return;
+    const admins = cur.doc.admins.map(a => (PERMS.some(p => a[p]) ? a : { ...a, ...Object.fromEntries((ROLE_PERMS[a.role] || []).map(p => [p, true])) }));
+    save({ ...cur.doc, admins }, cur.version);
+  })();
 
   const isEmpty = () => !load().doc.admins.length;
 
@@ -192,7 +208,7 @@ function makePrivateStore(db, { onChange = () => {} } = {}) {
     return { token: cleanSetting('tgToken', s.tgToken), chatId: cleanSetting('tgChatId', s.tgChatId), alerts: s.tgAlerts === true };
   }
 
-  return { view, migrate, applyOps, verifyLogin, isEmpty, seedDefaults, telegram, version: () => load().version };
+  return { view, migrate, applyOps, verifyLogin, findAdmin, isEmpty, seedDefaults, telegram, version: () => load().version };
 }
 
 // Стартовые администраторы — как в EMBEDDED_DEFAULT_STATE страницы (там PIN-коды больше не хранятся)

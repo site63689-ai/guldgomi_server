@@ -5,13 +5,14 @@
  */
 const crypto = require('node:crypto');
 const { HttpError, clean, digits, nowIso } = require('./util');
-const { analyzeMessage } = require('./analysis');
+
 const { upsertProducts } = require('./seed');
 const { makeBankTransfer } = require('./bank-transfer');
 const { cleanOrderSize } = require('./sizes');
 const { cleanVariantId } = require('./variants');
 const { parseRefundDetails } = require('./refund-details');
 const { makeOrderCleanup } = require('./order-cleanup');
+const { makeMemoryVault } = require('./vault');
 
 const LANGS = ['ru', 'ka', 'en'];
 const OFFLINE_METHODS = ['courier', 'cash'];
@@ -37,6 +38,7 @@ function isValidPhone(raw) {
   return true;
 }
 const sha256 = s => crypto.createHash('sha256').update(s).digest('hex');
+const CLIENT_KEY_RE = /^[a-f0-9]{32,64}$/;
 // Банк так и не ответил о возврате: через это время администратор может отметить возврат вручную
 const REFUND_STUCK_MS = 24 * 3600 * 1000;
 // Потерянный запрос на возврат повторяется не раньше: банк должен успеть показать операцию, если она уже создана
@@ -45,10 +47,11 @@ const MAX_QTY = 50;
 const MAX_LINES = 30;
 const MAX_TOTAL_TETRI = 10000000; // 100 000 ₾ — защита от ошибочных или подставных заказов
 
-function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = null }) {
+// vault шифрует реквизиты для возврата. Сервер передаёт свой, с постоянным ключом; ключ по умолчанию живёт только в памяти (для тестов)
+function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = null, vault = makeMemoryVault() }) {
   const bank = makeBankTransfer(db);
-  // Автоудаление заказов, которые оплачены и доставлены (срок — ORDER_DELETE_AFTER_HOURS)
-  const cleanup = makeOrderCleanup({ db, hours: cfg.orderDeleteAfterHours, onDeleted: id => { if (typeof onOrderEvent === 'function') onOrderEvent(id, 'deleted'); } });
+  // Архив заказов, которые оплачены и доставлены (срок — ORDER_ARCHIVE_AFTER_HOURS)
+  const cleanup = makeOrderCleanup({ db, hours: cfg.orderArchiveAfterHours, onArchived: id => { if (typeof onOrderEvent === 'function') onOrderEvent(id, 'archived'); } });
   // Уведомление в Telegram, если такой метод есть (в тестах и старых версиях его может не быть)
   const tg = (name, ...args) => {
     try {
@@ -66,25 +69,28 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     products: db.prepare('SELECT * FROM products WHERE active = 1 ORDER BY id'),
     orderById: db.prepare('SELECT * FROM orders WHERE id = ?'),
     orderByProvider: db.prepare('SELECT * FROM orders WHERE provider = ? AND provider_payment_id = ?'),
-    insertOrder: db.prepare(`INSERT INTO orders (id, created_at, updated_at, customer_name, phone, address, lang, items_json, total_tetri, currency, method, status)
-                             VALUES (@id, @now, @now, @name, @phone, @address, @lang, @items, @total, 'GEL', @method, @status)`),
-    setProvider: db.prepare('UPDATE orders SET provider = ?, provider_payment_id = ?, updated_at = ? WHERE id = ?'),
+    insertOrder: db.prepare(`INSERT INTO orders (id, created_at, updated_at, customer_name, phone, address, lang, items_json, total_tetri, currency, method, status, access_hash, client_key, client_fp)
+                             VALUES (@id, @now, @now, @name, @phone, @address, @lang, @items, @total, 'GEL', @method, @status, @access, @ckey, @cfp)`),
+    orderByClientKey: db.prepare('SELECT * FROM orders WHERE client_key = ?'),
+    releaseClientKey: db.prepare('UPDATE orders SET client_key = NULL WHERE id = ?'),
+    setProvider: db.prepare('UPDATE orders SET provider = ?, provider_payment_id = ?, pay_url = ?, updated_at = ? WHERE id = ?'),
     transition: db.prepare('UPDATE orders SET status = ?, updated_at = ?, paid_at = COALESCE(?, paid_at), note = COALESCE(?, note) WHERE id = ? AND status = ?'),
     setStatusAny: db.prepare('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?'),
     setStage: db.prepare('UPDATE orders SET stage = ?, updated_at = ?, shipped_at = COALESCE(?, shipped_at), delivered_at = COALESCE(?, delivered_at) WHERE id = ?'),
     setTracking: db.prepare('UPDATE orders SET courier = ?, tracking_code = ?, tracking_url = ?, delivery_note = ?, updated_at = ? WHERE id = ?'),
     cancelInfo: db.prepare('UPDATE orders SET cancelled_at = ?, cancelled_by = ?, updated_at = ? WHERE id = ?'),
     uncancel: db.prepare(`UPDATE orders SET cancelled_at = NULL, cancelled_by = NULL, refund_state = CASE WHEN refund_state = 'pending' THEN NULL ELSE refund_state END,
-                          refund_method = NULL, refund_target = NULL, refund_details_at = NULL, refund_error = NULL, updated_at = ? WHERE id = ?`),
-    setAccess: db.prepare('UPDATE orders SET access_hash = ? WHERE id = ?'),
-    refundReset: db.prepare(`UPDATE orders SET refund_method = NULL, refund_target = NULL, refund_details_at = NULL, updated_at = ? WHERE id = ? AND refund_state = 'pending' AND refund_target IS NOT NULL`),
+                          refund_method = NULL, refund_target = NULL, refund_tail = NULL, refund_details_at = NULL, refund_error = NULL, updated_at = ? WHERE id = ?`),
+    refundReset: db.prepare(`UPDATE orders SET refund_method = NULL, refund_target = NULL, refund_tail = NULL, refund_details_at = NULL, updated_at = ? WHERE id = ? AND refund_state = 'pending' AND refund_target IS NOT NULL`),
+    lastPaidEvent: db.prepare(`SELECT detail FROM order_events WHERE order_id = ? AND kind = 'paid' ORDER BY id DESC LIMIT 1`),
     refundSent: db.prepare(`UPDATE orders SET refund_known = ? WHERE id = ? AND refund_state = 'processing'`),
     bankRefund: db.prepare('UPDATE orders SET bank_refund_at = ? WHERE id = ?'),
     refundPending: db.prepare(`UPDATE orders SET refund_state = 'pending', updated_at = ? WHERE id = ? AND refund_state IS NULL`),
     // Каждый шаг возврата срабатывает только из нужного состояния: повторный клик или callback банка ничего не меняет
-    refundDone: db.prepare(`UPDATE orders SET refund_state = 'done', refund_confirmed_at = @now, refund_via = @via, refund_error = NULL, status = CASE WHEN status = 'paid' THEN 'refunded' ELSE status END, updated_at = @now
+    // Деньги возвращены — полный номер больше не нужен, в базе остаются только способ и последние 4 знака
+    refundDone: db.prepare(`UPDATE orders SET refund_state = 'done', refund_confirmed_at = @now, refund_via = @via, refund_error = NULL, refund_target = NULL, status = CASE WHEN status = 'paid' THEN 'refunded' ELSE status END, updated_at = @now
                             WHERE id = @id AND stage = 'cancelled' AND (refund_state IN ('pending', 'processing') OR (refund_state IS NULL AND status = 'paid'))`),
-    refundDetails: db.prepare('UPDATE orders SET refund_method = ?, refund_target = ?, refund_details_at = ?, updated_at = ? WHERE id = ? AND refund_target IS NULL'),
+    refundDetails: db.prepare('UPDATE orders SET refund_method = ?, refund_target = ?, refund_tail = ?, refund_details_at = ?, updated_at = ? WHERE id = ? AND refund_target IS NULL'),
     refundStart: db.prepare(`UPDATE orders SET refund_state = 'processing', refund_key = ?, refund_action_id = NULL, refund_known = NULL, refund_error = NULL, refund_requested_at = ?, updated_at = ?
                              WHERE id = ? AND stage = 'cancelled' AND status = 'paid' AND (refund_state = 'pending' OR refund_state IS NULL)`),
     refundAction: db.prepare(`UPDATE orders SET refund_action_id = ?, refund_error = NULL WHERE id = ? AND refund_state = 'processing'`),
@@ -92,7 +98,7 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     refundBack: db.prepare(`UPDATE orders SET refund_state = 'pending', refund_key = NULL, refund_action_id = NULL, refund_error = ?, updated_at = ? WHERE id = ? AND refund_state = 'processing'`),
     refundsInBank: db.prepare(`SELECT * FROM orders WHERE refund_state = 'processing' AND provider_payment_id IS NOT NULL`),
     setNotified: db.prepare('UPDATE orders SET notified_at = ?, notified_by = ?, updated_at = ? WHERE id = ?'),
-    staffOrders: db.prepare(`SELECT * FROM orders WHERE status NOT IN ('failed') ORDER BY created_at DESC LIMIT 150`),
+    staffOrders: db.prepare(`SELECT * FROM orders WHERE status NOT IN ('failed') AND archived_at IS NULL ORDER BY created_at DESC LIMIT 150`),
     markPaidOffline: db.prepare(`UPDATE orders SET status = 'paid', paid_at = ?, updated_at = ? WHERE id = ? AND status = 'new' AND provider IS NULL`),
     markUnpaidOffline: db.prepare(`UPDATE orders SET status = 'new', paid_at = NULL, refund_state = NULL, updated_at = ? WHERE id = ? AND status = 'paid' AND provider IS NULL AND (refund_state IS NULL OR refund_state = 'pending')`),
     insertOrderEvent: db.prepare('INSERT INTO order_events (order_id, created_at, kind, detail) VALUES (?, ?, ?, ?)'),
@@ -103,14 +109,45 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     approvedReviews: db.prepare('SELECT id, created_at, author, rating, text FROM reviews WHERE approved = 1 ORDER BY id DESC LIMIT 100'),
     allReviews: db.prepare('SELECT * FROM reviews ORDER BY id DESC LIMIT 500'),
     setReview: db.prepare('UPDATE reviews SET approved = ? WHERE id = ?'),
-    insertMessage: db.prepare('INSERT INTO messages (created_at, text, lang, category, priority) VALUES (?, ?, ?, ?, ?)'),
-    allMessages: db.prepare('SELECT * FROM messages ORDER BY id DESC LIMIT 500'),
-    allOrders: db.prepare('SELECT * FROM orders ORDER BY created_at DESC LIMIT 500'),
+
+    allOrders: db.prepare('SELECT * FROM orders WHERE archived_at IS NULL ORDER BY created_at DESC LIMIT 2000'),
+    archivedOrders: db.prepare('SELECT id, phone, customer_name FROM orders WHERE archived_at IS NOT NULL ORDER BY created_at DESC'),
     insertEvent: db.prepare('INSERT INTO payment_events (created_at, provider, payload) VALUES (?, ?, ?)'),
     pruneEvents: db.prepare('DELETE FROM payment_events WHERE id NOT IN (SELECT id FROM payment_events ORDER BY id DESC LIMIT 5000)')
   };
 
   const parseItems = o => ({ ...o, items: JSON.parse(o.items_json) });
+
+  // ---------- Реквизиты для возврата: в базе только в зашифрованном виде ----------
+  const refundAad = id => 'refund:' + id;
+  const tailOf = target => String(target).slice(-4);
+  const storeRefundDetails = (id, d) => {
+    const now = nowIso();
+    return q.refundDetails.run(d.method, vault.seal(d.target, refundAad(id)), tailOf(d.target), now, now, id).changes > 0;
+  };
+  // Версия 2.1.0 хранила номера открытым текстом: шифруем их, а у завершённых возвратов стираем
+  (function sealOldDetails() {
+    const plain = db.prepare('SELECT id, refund_target, refund_state FROM orders WHERE refund_target IS NOT NULL').all().filter(o => !vault.isSealed(o.refund_target));
+    const wiped = db.prepare(`SELECT value FROM shop_settings WHERE key = 'old_numbers_wiped'`).get();
+    if (!plain.length && wiped) return;
+    if (plain.length) {
+      const set = db.prepare('UPDATE orders SET refund_target = ?, refund_tail = ? WHERE id = ?');
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.exec(`DELETE FROM shop_settings WHERE key = 'old_numbers_wiped'`);
+        for (const o of plain) set.run(o.refund_state === 'done' ? null : vault.seal(o.refund_target, refundAad(o.id)), tailOf(o.refund_target), o.id);
+        db.exec('COMMIT');
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+      console.log('[refund] зашифрованы реквизиты для возврата, сохранённые прежней версией: ' + plain.length);
+    }
+    // Прежняя версия не затирала удалённое: старые копии номеров могли остаться в свободном месте файла базы и в журнале -wal.
+    // Один раз переписываем файл целиком. Не вышло (например, мало места на диске) — попробуем при следующем запуске
+    try {
+      db.exec('VACUUM');
+      db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+      db.prepare(`INSERT OR REPLACE INTO shop_settings (key, value, updated_at) VALUES ('old_numbers_wiped', '1', ?)`).run(nowIso());
+    } catch (e) { console.warn('⚠️ Не удалось переписать файл базы, в нём могут остаться старые копии номеров для возврата: ' + e.message); }
+  })();
 
   function newOrderId() {
     for (let i = 0; i < 20; i++) {
@@ -163,6 +200,7 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
       }
       else if (e.kind === 'refund_pending') out.push({ key: 'cancelled_refund_pending', at: e.created_at });
       else if (e.kind === 'refund_confirmed') out.push({ key: 'cancelled_refunded', at: e.created_at });
+      else if (e.kind === 'refund_target_viewed') out.push({ key: 'target_viewed', at: e.created_at, internal: true });
       else if (e.kind === 'notified') out.push({ key: 'notified', at: e.created_at, by: (d && d.by) || undefined, internal: true });
     }
     return out;
@@ -235,7 +273,52 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     return false;
   }
 
-  async function createOrder(body) {
+  // ---------- Повтор одной и той же попытки оформления ----------
+  // Браузер присылает случайный номер попытки (clientKey) и повторяет его, пока не получит ответ. Если заказ уже создан,
+  // а ответ потерялся, покупатель получает тот же заказ. Ключ заказа выводится из номера попытки, поэтому он тоже тот же.
+  const clientKeyOf = body => (body && typeof body === 'object' && typeof body.clientKey === 'string' && CLIENT_KEY_RE.test(body.clientKey) ? body.clientKey : '');
+  const accessFrom = clientKey => sha256('order-access:' + clientKey).slice(0, 32);
+  const fingerprint = v => sha256(JSON.stringify([v.name, v.phone, v.address, v.method, [...v.items.values()].map(i => [i.id, i.size, i.variantId, i.qty]).sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1))]));
+  const placing = new Map(); // попытки, которые обрабатываются прямо сейчас
+
+  function placedOrder(clientKey, body) {
+    const o = q.orderByClientKey.get(sha256(clientKey));
+    if (!o) return null;
+    // Оплата не прошла, заказ отменён или сервер остановился до создания платежа: такая попытка закончена, можно оформлять заново
+    // (отправленный или доставленный заказ — другое дело, см. moved ниже)
+    const dead = o.status === 'failed' || o.stage === 'cancelled' || (o.status === 'pending_payment' && !o.pay_url);
+    if (dead) { q.releaseClientKey.run(o.id); return null; }
+    // Заказ уже отправлен, доставлен или в архиве: похоже, покупатель хочет ещё один такой же. Говорим о прежнем, корзина
+    // остаётся, следующее нажатие оформит новый. Сразу создавать второй нельзя: это может быть и запоздалый повтор
+    const moved = ['shipped', 'delivered'].includes(o.stage) || !!o.archived_at;
+    let same = false;
+    try { same = !moved && fingerprint(validateOrderInput(body)) === o.client_fp; } catch (e) { /* корзина уже другая */ }
+    return { orderId: o.id, accessKey: accessFrom(clientKey), status: o.status, totalTetri: o.total_tetri, repeated: true, ...(same ? {} : { changed: true }),
+      // Что именно принято: корзина в браузере с тех пор могла измениться
+      order: { name: o.customer_name, phone: o.phone, address: o.address, method: o.method, items: JSON.parse(o.items_json) },
+      ...(o.status === 'pending_payment' ? { redirectUrl: o.pay_url } : {}),
+      ...(o.method === TRANSFER && o.status === 'new' ? { transfer: bank.publicDetails() } : {}) };
+  }
+
+  /** Эта попытка уже принята или принимается: ограничение частоты заказов к ней не относится */
+  function isRepeatOrder(body) {
+    const k = clientKeyOf(body);
+    return !!k && (placing.has(k) || !!placedOrder(k, body));
+  }
+
+  function createOrder(body) {
+    const k = clientKeyOf(body);
+    if (!k) return placeOrder(body, '');
+    // Первая попытка ещё ждёт банк. Дожидаемся её и отвечаем уже на этот запрос: корзина или способ оплаты могли смениться
+    if (placing.has(k)) { const again = () => createOrder(body); return placing.get(k).then(again, again); }
+    const p = (async () => placedOrder(k, body) || placeOrder(body, k))();
+    placing.set(k, p);
+    const done = () => placing.delete(k);
+    p.then(done, done);
+    return p;
+  }
+
+  async function placeOrder(body, clientKey) {
     const v = validateOrderInput(body);
 
     // Наличие по живым данным админки (то же, что видит витрина); если облако недоступно — по каталогу сервера
@@ -300,11 +383,12 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     }
 
     const id = newOrderId();
-    q.insertOrder.run({ id, now: nowIso(), name: v.name, phone: v.phone, address: v.address, lang: v.lang, items: JSON.stringify(items), total, method: v.method, status: online ? 'pending_payment' : 'new' });
-    // Ключ заказа получает только браузер покупателя. Без него нельзя указать, куда вернуть деньги: номер заказа и телефон знают и другие
-    const accessKey = crypto.randomBytes(16).toString('hex');
-    q.setAccess.run(sha256(accessKey), id);
-    let order = parseItems(q.orderById.get(id));
+    // Ключ заказа получает только браузер покупателя. Без него нельзя подтвердить получение и указать, куда вернуть деньги:
+    // номер заказа и телефон знают и другие
+    const accessKey = clientKey ? accessFrom(clientKey) : crypto.randomBytes(16).toString('hex');
+    q.insertOrder.run({ id, now: nowIso(), name: v.name, phone: v.phone, address: v.address, lang: v.lang, items: JSON.stringify(items), total, method: v.method, status: online ? 'pending_payment' : 'new',
+      access: sha256(accessKey), ckey: clientKey ? sha256(clientKey) : null, cfp: clientKey ? fingerprint(v) : null });
+    const order = parseItems(q.orderById.get(id));
     addEvent(id, 'created', { method: v.method });
 
     if (!online) {
@@ -315,11 +399,12 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
 
     try {
       const pay = await provider.createPayment(order);
-      q.setProvider.run(provider.name, pay.paymentId, nowIso(), id);
+      q.setProvider.run(provider.name, pay.paymentId, pay.redirectUrl, nowIso(), id);
       return { orderId: id, accessKey, status: 'pending_payment', totalTetri: total, redirectUrl: pay.redirectUrl };
     } catch (e) {
       console.error(`[${provider.name}] createPayment failed for ${id}:`, e.message);
       q.setStatusAny.run('failed', nowIso(), id);
+      q.releaseClientKey.run(id); // покупатель сразу может попробовать ещё раз
       throw new HttpError(502, 'payment_create_failed', 'Could not create the payment');
     }
   }
@@ -361,19 +446,23 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     return pub;
   }
 
-  // Покупатель подтверждает получение (только когда заказ уже передан в доставку)
-  function customerReceived(id, phone) {
+  // Покупатель подтверждает получение (только когда заказ уже передан в доставку и только из браузера, где он оформлен).
+  // Это отметка о доставке, а не об оплате: получены ли деньги, решает магазин
+  function customerReceived(id, phone, accessKey) {
     const pub = publicOrderStatus(id, phone);
     const o = q.orderById.get(pub.orderId);
     if (o.stage !== 'shipped') throw new HttpError(409, 'not_shipped', 'The order has not been shipped yet');
+    requireOwner(o, accessKey);
     changeStage(o, 'delivered', 'customer', 'customer');
+    const fresh = q.orderById.get(o.id);
+    if (fresh.status === 'new') tg('received', fresh);
     return publicOrderStatus(id, phone);
   }
 
   // Покупатель отменяет заказ сам — только до передачи в доставку
   // Заказы, оформленные до появления ключа, принимаются без него: администратор увидит предупреждение
   function requireOwner(o, accessKey) {
-    if (o.access_hash && sha256(typeof accessKey === 'string' ? accessKey : '') !== o.access_hash) throw new HttpError(403, 'bad_order_key', 'Refund details can only be set from the browser where the order was placed');
+    if (o.access_hash && sha256(typeof accessKey === 'string' ? accessKey : '') !== o.access_hash) throw new HttpError(403, 'bad_order_key', 'This can only be done from the browser where the order was placed');
   }
 
   // refund = { method, target } — куда вернуть деньги, либо { notPaid: true } для перевода, который ещё не отправлен
@@ -385,8 +474,7 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     if (form === 'required' || (form === 'claim' && !(refund && refund.notPaid === true))) {
       const d = parseRefundDetails(refund);
       requireOwner(o, accessKey);
-      const now = nowIso();
-      q.refundDetails.run(d.method, d.target, now, now, o.id);
+      storeRefundDetails(o.id, d);
     }
     changeStage(o, 'cancelled', 'customer', 'customer', { allowUnpaid: true });
     return publicOrderStatus(id, phone);
@@ -399,12 +487,17 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     if (!pub.needsRefundDetails) throw new HttpError(409, 'refund_details_locked', 'Refund details cannot be changed');
     const d = parseRefundDetails(refund);
     requireOwner(q.orderById.get(pub.orderId), accessKey);
-    const now = nowIso();
-    if (q.refundDetails.run(d.method, d.target, now, now, pub.orderId).changes) {
+    if (storeRefundDetails(pub.orderId, d)) {
       addEvent(pub.orderId, 'refund_details', { method: d.method });
       tg('refundDetails', q.orderById.get(pub.orderId));
     }
     return publicOrderStatus(id, phone);
+  }
+
+  // Оплату отметил не человек, а переход в «доставлен» (наличные курьеру или на месте)
+  function paidAutomatically(id) {
+    const e = q.lastPaidEvent.get(id);
+    try { return !!e && JSON.parse(e.detail).auto === true; } catch (x) { return false; }
   }
 
   // ---------- Этапы выполнения заказа ----------
@@ -420,9 +513,11 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     if (o.refund_state === 'processing') throw new HttpError(409, 'refund_in_progress', 'The bank is processing the refund');
     const now = nowIso();
     q.setStage.run(stage, now, stage === 'shipped' ? now : null, stage === 'delivered' ? now : null, o.id);
-    // Оплата курьеру/на месте считается полученной, когда заказ вручён
+    // Оплата курьеру/на месте считается полученной, когда МАГАЗИН отметил вручение. Отметка покупателя «получил» деньги не подтверждает
     // (кроме банковского перевода: его владелец подтверждает вручную, когда деньги пришли на счёт)
-    if (stage === 'delivered' && o.status === 'new' && !o.provider && OFFLINE_METHODS.includes(o.method) && q.markPaidOffline.run(now, now, o.id).changes) addEvent(o.id, 'paid', { provider: 'offline', auto: true });
+    if (stage === 'delivered' && by !== 'customer' && o.status === 'new' && !o.provider && OFFLINE_METHODS.includes(o.method) && q.markPaidOffline.run(now, now, o.id).changes) addEvent(o.id, 'paid', { provider: 'offline', auto: true });
+    // «Доставлен» поставили по ошибке и вернули заказ назад: вместе с этапом снимается и автоматическая отметка об оплате
+    if (stage !== 'delivered' && stage !== 'cancelled' && o.status === 'paid' && !o.provider && paidAutomatically(o.id) && q.markUnpaidOffline.run(now, o.id).changes) addEvent(o.id, 'unpaid', { by: by || 'admin', auto: true });
     addEvent(o.id, 'stage', { from: o.stage, to: stage, note: clean(note, 200) || undefined, by: by || 'admin' });
     // Отмена оплаченного заказа → «ожидает возврата средств» + уведомление в Telegram. Деньги возвращаются вручную.
     if (stage === 'cancelled') afterCancel(o.id, by === 'customer' ? 'customer' : 'admin');
@@ -651,16 +746,8 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
   const notifyReview = r => tg('review', r);
 
   // ---------- Чат ----------
-  function createChatMessage(body) {
-    const b = body && typeof body === 'object' ? body : {};
-    const text = clean(b.text, 1000);
-    if (!text) throw new HttpError(400, 'empty_message');
-    const lang = LANGS.includes(b.lang) ? b.lang : 'ka';
-    const a = analyzeMessage(text);
-    q.insertMessage.run(nowIso(), text, lang, a.category, a.priority);
-    telegram.chat({ text, lang, ...a });
-    return a;
-  }
+  // Сама переписка хранится в chat-store.js, здесь только уведомление магазину
+  const notifyChat = m => tg('chat', m);
 
   // ---------- Админ ----------
   const findOrder = id => { const o = q.orderById.get(clean(id, 20)); if (!o) throw new HttpError(404, 'not_found'); return o; };
@@ -679,8 +766,8 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
       cancelledAt: o.cancelled_at || null, cancelledBy: o.cancelled_by || null, refundState: o.refund_state || null, refundConfirmedAt: o.refund_confirmed_at || null,
       // Возврат нужен: заказ отменён после оплаты (новые заказы — refund_state, старые отменённые оплаченные — по статусу)
       refundNeeded,
-      // Куда вернуть деньги: полный номер есть только здесь, в ответе по ADMIN_TOKEN
-      refundMethod: o.refund_method || null, refundTarget: o.refund_target || null, refundDetailsAt: o.refund_details_at || null,
+      // Куда вернуть деньги: в списке только последние 4 знака. Полный номер — отдельным запросом (refundTarget) и только пока он нужен
+      refundMethod: o.refund_method || null, refundTail: o.refund_tail || null, hasRefundTarget: !!o.refund_target, refundDetailsAt: o.refund_details_at || null,
       refundVia: o.refund_via || null, refundError: o.refund_error || null, refundRequestedAt: o.refund_requested_at || null,
       refundByBank: refundNeeded && !!bankRefundProvider(o),
       canRefundManually: refundNeeded || (o.refund_state === 'processing' && refundStuck(o)),
@@ -691,9 +778,17 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
       // Оплата: у отменённого заказа кнопка тоже нужна — деньги могли прийти уже после отмены
       canMarkPaid: (o.status === 'new' && !o.provider && isOfflineMethod(o.method)) || o.status === 'review',
       canUnmarkPaid: o.status === 'paid' && !o.provider && (!o.refund_state || o.refund_state === 'pending'),
-      deleteAt: cleanup.deleteAt(o),
+      // Доставлен, а оплата не отмечена: заказ остаётся в работе, пока магазин не проверит деньги
+      deliveredUnpaid: o.stage === 'delivered' && o.status === 'new',
+      deliveredByCustomer: o.stage === 'delivered' && lastDeliveredBy(o.id) === 'customer',
+      archiveAt: cleanup.archiveAt(o), archivedAt: o.archived_at || null,
       notifiedAt: o.notified_at || null, notifiedBy: o.notified_by || null
     };
+  }
+
+  function lastDeliveredBy(id) {
+    const h = historyOf(id).filter(e => e.key === 'delivered').pop();
+    return h ? h.by : null;
   }
 
   // Короткая карточка для сотрудника (младший администратор): только то, что нужно, чтобы уведомить клиента
@@ -748,8 +843,22 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
 
   const admin = {
     orders: () => q.allOrders.all().map(adminShape),
+    /** Архив: оплаченные и доставленные заказы. Поиск по номеру заказа, телефону или имени; показываются последние 200 */
+    archive(query) {
+      const s = clean(query, 60).toLowerCase(), d = digits(s);
+      const all = q.archivedOrders.all().filter(o => !s || o.id.toLowerCase().includes(s) || o.customer_name.toLowerCase().includes(s) || (d.length >= 4 && digits(o.phone).includes(d)));
+      return { total: all.length, orders: all.slice(0, 200).map(o => adminShape(q.orderById.get(o.id))) };
+    },
+    /** Полный номер карты, счёта или телефона для возврата. Каждый просмотр записывается в историю заказа */
+    refundTarget(id) {
+      const o = findOrder(id);
+      if (!o.refund_target) throw new HttpError(409, 'refund_target_erased', 'There is no stored number for this order');
+      const target = vault.open(o.refund_target, refundAad(o.id));
+      if (target === null) throw new HttpError(409, 'refund_target_locked', 'The encryption key has changed, the number cannot be read');
+      q.insertOrderEvent.run(o.id, nowIso(), 'refund_target_viewed', JSON.stringify({ by: 'admin' }));
+      return { method: o.refund_method, target };
+    },
     reviews: () => q.allReviews.all(),
-    messages: () => q.allMessages.all(),
     setReview(id, approved) { return q.setReview.run(approved ? 1 : 0, Number(id)).changes > 0; },
     setStage(id, stage, note) {
       const o = findOrder(id);
@@ -852,7 +961,7 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     notified: (id, by) => staffShape(markNotified(id, by || 'staff'))
   };
 
-  return { buyerMatch, notifyReview, listProducts, publicMethods, createOrder, publicOrderStatus, refreshOrderStatus, customerReceived, customerCancel, customerRefundDetails, deleteClosedOrders: cleanup.run, staff, handleWebhook, reconcilePending, createReview, createChatMessage, approvedReviews: () => q.approvedReviews.all(), admin };
+  return { buyerMatch, notifyReview, listProducts, publicMethods, createOrder, publicOrderStatus, refreshOrderStatus, customerReceived, customerCancel, customerRefundDetails, isRepeatOrder, archiveClosedOrders: cleanup.run, staff, handleWebhook, reconcilePending, createReview, notifyChat, approvedReviews: () => q.approvedReviews.all(), admin };
 }
 
 module.exports = { makeService, isValidPhone };
