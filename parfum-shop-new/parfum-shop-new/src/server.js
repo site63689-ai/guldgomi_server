@@ -16,8 +16,11 @@ const { loadAdminFiles } = require('./admin-page');
 const { createAssistantFromConfig, probeAssistantConfig } = require('./assistant');
 const { readMode } = require('./mode');
 const { makeRuntime } = require('./runtime');
-const { injectApiUrl, injectCloud } = require('./site');
-const { makeLiveKnowledge, readSupabaseFromHtml } = require('./live-knowledge');
+const { injectApiUrl } = require('./site');
+const { makeLiveKnowledge } = require('./live-knowledge');
+const { makeVault } = require('./vault');
+const { makeChatStore } = require('./chat-store');
+const { makeAutoReply } = require('./chat-replies');
 const { setKnowledgeProvider } = require('./assistant');
 const { makeContentStore } = require('./content-store');
 const { makePrivateStore, DEFAULT_ADMINS } = require('./private-store');
@@ -49,15 +52,14 @@ if (MODE === 'panel') {
   auth.ensureSetupCode();
 }
 
-// Живые данные админки (каталог, цены, описания, наличие, доставка) для ИИ-помощника и проверки наличия при заказе.
-// Берутся из той же облачной строки, которую читает витрина. Ключ — публичный ключ витрины из index.html (или SUPABASE_URL/SUPABASE_PUBLISHABLE_KEY).
+// Старое облако (SUPABASE_URL и ключ): только для первого переноса каталога в пустую базу сервера
 const SITE_FILE = path.join(__dirname, '..', 'public', 'index.html');
 const siteRaw = fs.existsSync(SITE_FILE) ? fs.readFileSync(SITE_FILE, 'utf8') : '';
 const liveCfg = bootCfg.live || {};
-const fromHtml = readSupabaseFromHtml(siteRaw);
+
 const STATIC_MD_FILE = path.join(__dirname, '..', 'knowledge', 'static_public.md');
 const live = liveCfg.disabled ? null : makeLiveKnowledge({
-  url: liveCfg.url || fromHtml.url, key: liveCfg.key || fromHtml.key, ttlMs: liveCfg.ttlMs || 15000,
+  url: liveCfg.url, key: liveCfg.key, ttlMs: liveCfg.ttlMs || 15000,
   staticMd: fs.existsSync(STATIC_MD_FILE) ? fs.readFileSync(STATIC_MD_FILE, 'utf8') : ''
 });
 // Центральное содержимое сайта (каталог, цены, наличие, настройки, отзывы) + мгновенная рассылка изменений
@@ -111,10 +113,15 @@ const telegram = new Proxy({}, { get: (_, prop) => {
   const p = privateTelegram();
   return p ? p[prop] : env[prop];
 } });
-const service = makeService({ db, cfg, payments, telegram, live: { getState: async () => (content.version() ? content.get(['products', 'settings']).content : (live && live.enabled ? live.getState() : null)) }, onOrderEvent: id => hub.orderChanged(id) });
+// Реквизиты для возврата шифруются ключом SECRETS_KEY или файлом secrets.key рядом с базой
+const vault = makeVault({ secretsKey: process.env.SECRETS_KEY, keyFile: process.env.SECRETS_KEY_FILE || path.join(path.dirname(bootCfg.dbPath), 'secrets.key') });
+// Чат поддержки — в базе сервера, у каждого покупателя только своя переписка
+const shopPhone = () => { const c = content.get(['settings']).content; return (c && c.settings && c.settings.phone) || ''; };
+const chat = makeChatStore(db, { onChange: id => hub.chatChanged(id), autoReply: makeAutoReply(shopPhone) });
+const service = makeService({ db, cfg, payments, telegram, vault, live: { getState: async () => (content.version() ? content.get(['products', 'settings']).content : (live && live.enabled ? live.getState() : null)) }, onOrderEvent: id => hub.orderChanged(id) });
 // Сайт лежит в public/index.html. Адрес сервера подставляется в страницу автоматически (PUBLIC_BASE_URL или адрес страницы)
 let siteHtml = null;
-if (siteRaw) siteHtml = injectCloud(injectApiUrl(siteRaw, cfg.publicBaseUrl), liveCfg.url, liveCfg.key);
+if (siteRaw) siteHtml = injectApiUrl(siteRaw, cfg.publicBaseUrl);
 // Сброс кэшей сервера сразу после каждого сохранения (страница пересобирается в app.js)
 function onSaved(kind) {
   kbCache.v = -1;
@@ -123,7 +130,7 @@ function onSaved(kind) {
   if (kind === 'private') privTg = { key: '', inst: null };
 }
 const adminFiles = loadAdminFiles();
-const app = createApp({ cfg, service, getAssistant: runtime.getAssistant, panel, siteHtml, liveStats: live ? live.stats : null, content, hub, privateStore, onSaved, adminFiles });
+const app = createApp({ cfg, service, getAssistant: runtime.getAssistant, panel, siteHtml, liveStats: live ? live.stats : null, content, hub, privateStore, chat, onSaved, adminFiles });
 
 const server = app.listen(cfg.port, () => {
   console.log(`Сервер магазина запущен на порту ${cfg.port}`);
@@ -152,7 +159,9 @@ const server = app.listen(cfg.port, () => {
   if (MODE === 'panel') { if (!panel.store.hasMaster()) off.push('управление заказами в админке (не задан мастер-пароль: см. код настройки выше)'); }
   else if (cfg.adminTokenTooShort) off.push('управление заказами в админке (ADMIN_TOKEN короче 16 символов)');
   else if (!cfg.adminToken) off.push('управление заказами в админке (не задан ADMIN_TOKEN)');
-  console.log('Автоудаление заказов «оплачен + доставлен»:', cfg.orderDeleteAfterHours ? 'через ' + cfg.orderDeleteAfterHours + ' ч' : 'выключено');
+  console.log('Архив заказов «оплачен + доставлен»:', cfg.orderArchiveAfterHours ? 'через ' + cfg.orderArchiveAfterHours + ' ч (заказы не удаляются)' : 'выключен');
+  for (const k of cfg.orderArchiveBadValue) console.warn(`⚠️ ${k} должно быть числом часов (0 — не переносить в архив): используется ${cfg.orderArchiveAfterHours}`);
+  console.log('Реквизиты для возврата шифруются, ключ:', vault.source === 'SECRETS_KEY' ? 'SECRETS_KEY' : 'файл рядом с базой');
   console.log('Необязательные функции выключены:', off.join(', ') || '—');
 });
 
@@ -160,8 +169,11 @@ const server = app.listen(cfg.port, () => {
 const timer = setInterval(() => service.reconcilePending().catch(e => console.error('[reconcile]', e.message)), cfg.reconcileEveryMs);
 timer.unref();
 
-// Удаление полностью закрытых заказов (оплачен + доставлен, прошло ORDER_DELETE_AFTER_HOURS часов): при запуске и каждые 5 минут
-const cleanupJob = () => { try { service.deleteClosedOrders(); } catch (e) { console.error('[cleanup]', e.message); } };
+// При запуске и каждые 5 минут: закрытые заказы — в архив, диалоги без сообщений 48 часов — удалить
+const cleanupJob = () => {
+  try { service.archiveClosedOrders(); } catch (e) { console.error('[archive]', e.message); }
+  try { chat.sweep(); } catch (e) { console.error('[chat]', e.message); }
+};
 cleanupJob();
 const cleanupTimer = setInterval(cleanupJob, 5 * 60 * 1000);
 cleanupTimer.unref();

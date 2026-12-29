@@ -8,6 +8,7 @@
  *   event: order   {h}                 — изменился заказ; h — хэш номера заказа (по нему покупатель узнаёт «свой» заказ,
  *                                         а посторонний не видит номера и не может их перебирать)
  *   event: config  {}                  — изменились способы оплаты (например, включили банковский перевод)
+ *   event: chat    {h}                 — новое в чате поддержки; h — хэш номера диалога (как у заказа: номер и текст не видны)
  * Сами данные вкладка берёт обычными запросами (заказы — только с телефоном или токеном администратора).
  *
  * Работает в одном экземпляре сервера (как и SQLite). Railway по умолчанию запускает один экземпляр.
@@ -64,6 +65,7 @@ function makeHub({ maxClients = 3000, maxPerIp = 12, heartbeatMs = 25000, getVer
     handler, broadcast, stats,
     stateChanged: ({ version, sections }) => broadcast('state', { v: version, sections }),
     orderChanged: id => broadcast('order', { h: orderHash(id) }),
+    chatChanged: id => broadcast('chat', { h: orderHash(id) }),
     configChanged: () => broadcast('config', {}),
     close: () => { clearInterval(timer); for (const c of clients) { try { c.res.end(); } catch (e) { /* */ } } clients.clear(); }
   };

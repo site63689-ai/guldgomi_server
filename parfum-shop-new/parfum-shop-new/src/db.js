@@ -10,6 +10,7 @@ function openDb(file) {
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
     PRAGMA synchronous = FULL;
+    PRAGMA secure_delete = ON;
 
     CREATE TABLE IF NOT EXISTS products (
       id          INTEGER PRIMARY KEY,
@@ -100,18 +101,25 @@ function openDb(file) {
   add('notified_by', 'TEXT');
   // Куда вернуть деньги (указывает покупатель) и ход возврата через банк
   add('refund_method', 'TEXT');                  // card | iban | phone
-  add('refund_target', 'TEXT');                  // номер карты / IBAN / телефон — виден только администратору
+  add('refund_target', 'TEXT');                  // номер карты / IBAN / телефон — только в зашифрованном виде (vault.js), стирается после возврата
+  add('refund_tail', 'TEXT');                    // последние 4 знака: остаются после возврата
   add('refund_details_at', 'TEXT');
   add('refund_key', 'TEXT');                     // ключ идемпотентности запроса к банку: повтор не вернёт деньги дважды
   add('refund_action_id', 'TEXT');               // номер операции возврата в банке
   add('refund_requested_at', 'TEXT');
   add('refund_error', 'TEXT');                   // почему банк не выполнил возврат
   add('refund_via', 'TEXT');                     // bank | manual
-  // Когда заказ стал полностью закрыт (оплачен и доставлен): от этого момента отсчитывается автоудаление
+  // Когда заказ стал полностью закрыт (оплачен и доставлен) и когда ушёл в архив
   add('closed_at', 'TEXT');
+  add('archived_at', 'TEXT');
   add('refund_known', 'TEXT');                   // операции возврата, которые были в банке до нашего запроса; NULL — запрос ещё не отправлялся
-  add('bank_refund_at', 'TEXT');                 // банк сообщил о частичном или начатом возврате: такой заказ не удаляется
+  add('bank_refund_at', 'TEXT');                 // банк сообщил о частичном или начатом возврате: такой заказ не уходит в архив
   add('access_hash', 'TEXT');                    // отпечаток ключа заказа: ключ есть только в браузере, где заказ оформлен
+  // Повтор отправки заказа (обрыв связи, двойное нажатие) возвращает уже созданный заказ, а не создаёт второй
+  add('client_key', 'TEXT');                     // отпечаток номера попытки, который браузер присылает вместе с заказом
+  add('client_fp', 'TEXT');                      // отпечаток состава заказа: видно, что при повторе корзина уже другая
+  add('pay_url', 'TEXT');                        // страница оплаты банка: её же получает покупатель при повторе
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_client_key ON orders(client_key) WHERE client_key IS NOT NULL');
   db.exec(`CREATE TABLE IF NOT EXISTS closed_orders (
     id         TEXT PRIMARY KEY,
     phone_hash TEXT NOT NULL,
@@ -119,6 +127,10 @@ function openDb(file) {
     deleted_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_closed_phone ON closed_orders(phone_hash);`);
+  // Версия 2.1.0 удаляла оплаченные и доставленные заказы. Если сервер когда-нибудь вернут на неё, база не даст стереть архив
+  db.exec(`CREATE TRIGGER IF NOT EXISTS keep_closed_orders BEFORE DELETE ON orders
+    WHEN OLD.archived_at IS NOT NULL OR (OLD.status = 'paid' AND OLD.stage = 'delivered')
+    BEGIN SELECT RAISE(ABORT, 'closed orders are kept in the archive'); END`);
   // Старая версия хранила «доставлен/отменён» прямо в status — переносим в stage
   db.exec(`UPDATE orders SET stage = 'delivered', status = CASE WHEN provider IS NULL THEN 'new' ELSE 'paid' END WHERE status = 'delivered'`);
   db.exec(`UPDATE orders SET stage = 'cancelled', status = CASE WHEN provider IS NULL THEN 'new' ELSE 'paid' END WHERE status = 'cancelled'`);

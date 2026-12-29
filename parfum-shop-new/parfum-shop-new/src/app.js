@@ -3,6 +3,7 @@ const express = require('express');
 const { HttpError, rateLimit } = require('./util');
 const { registerPanelRoutes } = require('./panel-routes');
 const { makeAdminGate, bearer } = require('./admin-gate');
+const { makeStaffSession } = require('./staff-session');
 const { buildAdminPage } = require('./admin-page');
 const { version: VERSION } = require('../package.json');
 const path = require('node:path');
@@ -12,7 +13,7 @@ const { injectServerState, injectMeta } = require('./site');
 // Запрещает плагины (object), подмену <base>, отправку форм на чужие сайты и встраивание страницы в чужие фреймы.
 const SITE_CSP = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
+  "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' data: https://fonts.gstatic.com",
   "img-src 'self' data: blob: https:",
@@ -27,7 +28,7 @@ const SITE_CSP = [
 
 const PUBLIC_PATHS = new Set(['/api/v1/events', '/api/v1/state', '/api/v1/state/version', '/api/v1/assistant', '/api/v1/assistant/health', '/api/assistant/health', '/api/v1/config', '/health']);
 
-function createApp({ cfg, service, assistant = null, getAssistant = null, panel = null, siteHtml = null, liveStats = null, content = null, hub = null, minimalErrorLog = false, privateStore = null, onSaved = null, adminFiles = null }) {
+function createApp({ cfg, service, assistant = null, getAssistant = null, panel = null, siteHtml = null, liveStats = null, content = null, hub = null, minimalErrorLog = false, privateStore = null, chat = null, onSaved = null, adminFiles = null }) {
   // В режиме «панель» ассистент может появиться или смениться без перезапуска, поэтому берём его в момент запроса
   const A = () => (getAssistant ? getAssistant() : assistant);
   const app = express();
@@ -108,19 +109,22 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
   const orderGuardTimer = setInterval(() => { const lim = Date.now() - 600000; for (const [k, v] of orderHits) { const f = v.filter(t => t > lim); if (f.length) orderHits.set(k, f); else orderHits.delete(k); } }, 60000);
   if (orderGuardTimer.unref) orderGuardTimer.unref();
   function orderGuard(req, res, next) {
+    // Повтор попытки, которую сервер уже принял (ответ потерялся по дороге): это не новый заказ
+    // (если по ней всё же создастся новый заказ, он засчитается, как любой другой)
     const key = req.ip || 'unknown';
     const now = Date.now();
     const list = (orderHits.get(key) || []).filter(t => t > now - 600000);
+    req.orderGuardHit = () => { const l = (orderHits.get(key) || []).filter(t => t > Date.now() - 600000); l.push(Date.now()); orderHits.set(key, l); };
+    if (typeof service.isRepeatOrder === 'function' && service.isRepeatOrder(req.body)) return next();
     const last = list[list.length - 1] || 0;
     if (last && now - last < og.minIntervalSec * 1000) { res.set('Retry-After', String(Math.ceil((og.minIntervalSec * 1000 - (now - last)) / 1000))); return res.status(429).json({ error: 'order_too_fast' }); }
     if (list.length >= og.maxPer10Min) { res.set('Retry-After', '600'); return res.status(429).json({ error: 'too_many_orders' }); }
-    req.orderGuardHit = () => { list.push(Date.now()); orderHits.set(key, list); };
     next();
   }
-  app.post('/api/v1/orders', limitStrict, orderGuard, json, wrap(async (req, res) => {
+  app.post('/api/v1/orders', limitStrict, json, orderGuard, wrap(async (req, res) => {
     const out = await service.createOrder(req.body);
-    if (typeof req.orderGuardHit === 'function') req.orderGuardHit();
-    res.status(201).json(out);
+    if (!out.repeated && typeof req.orderGuardHit === 'function') req.orderGuardHit();
+    res.status(out.repeated ? 200 : 201).json(out);
   }));
   // Заказ открывается по номеру и телефону. Подбор чужих номеров: после 30 промахов за 10 минут адрес ждёт
   const misses = new Map();
@@ -135,7 +139,7 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
     }
   });
   app.post('/api/v1/orders/status', limitLoose, json, ownOrder(b => service.refreshOrderStatus(b.orderId, b.phone)));
-  app.post('/api/v1/orders/received', limitStrict, json, ownOrder(b => service.customerReceived(b.orderId, b.phone)));
+  app.post('/api/v1/orders/received', limitStrict, json, ownOrder(b => service.customerReceived(b.orderId, b.phone, b.accessKey)));
   // Покупатель отменяет заказ (только до передачи в доставку). Для оплаченного обязательно, куда вернуть деньги
   app.post('/api/v1/orders/cancel', limitStrict, json, ownOrder(b => service.customerCancel(b.orderId, b.phone, b.refund, b.accessKey)));
   // Реквизиты для возврата, если заказ отменил магазин или оплата пришла после отмены
@@ -165,16 +169,43 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
   };
   app.get('/api/v1/assistant/health', limitLoose, assistantHealth);
   app.get('/api/assistant/health', limitLoose, assistantHealth);
-  app.post('/api/v1/chat', limitStrict, json, wrap(async (req, res) => res.status(201).json(service.createChatMessage(req.body))));
+
+  // ---------- Чат поддержки: покупатель читает и пишет только в свой диалог (по ключу из своего браузера) ----------
+  if (chat) {
+    // С одного адреса: новых диалогов — не больше 20 в час и 60 в сутки, сообщений — не больше 300 в сутки.
+    // Меньше нельзя: у мобильного оператора один адрес бывает у многих покупателей
+    const quota = (windowMs, max) => {
+      const m = new Map();
+      const timer = setInterval(() => { const now = Date.now(); for (const [k, v] of m) if (v.reset <= now) m.delete(k); }, 60000);
+      if (timer.unref) timer.unref();
+      return ip => { const now = Date.now(); let h = m.get(ip); if (!h || h.reset <= now) { h = { n: 0, reset: now + windowMs }; m.set(ip, h); } return ++h.n <= max; };
+    };
+    const startsHour = quota(3600000, 20), startsDay = quota(86400000, 60), messagesDay = quota(86400000, 300);
+    app.post('/api/v1/chat', limitStrict, json, (req, res) => {
+      const ip = req.ip || 'unknown';
+      const out = chat.send(req.body, { canSend: () => messagesDay(ip), canCreate: () => startsHour(ip) && startsDay(ip) });
+      const b = req.body || {};
+      if (!out.repeated && service.notifyChat) service.notifyChat({ text: String(b.text).slice(0, 1000), lang: ['ru', 'ka', 'en'].includes(b.lang) ? b.lang : 'ka', ...out.analysis });
+      res.status(out.repeated ? 200 : 201).json({ chat: out.chat });
+    });
+    app.post('/api/v1/chat/history', limitLoose, json, (req, res) => res.json({ chat: chat.history(req.body && req.body.key) }));
+    app.post('/api/v1/chat/name', limitStrict, json, (req, res) => res.json({ chat: chat.setName(req.body && req.body.key, req.body && req.body.name) }));
+  }
 
   // ---------- Панель управления: только по скрытому адресу и только с верным токеном ----------
   // Все маршруты панели регистрируются ТОЛЬКО через admin.get/post/put: общий вход (лимит и проверка токена)
   // подставляется сам, поэтому забыть защиту у нового маршрута нельзя. Нет ADMIN_TOKEN — маршрутов нет вообще.
-  const { roleOf, gate, requireAdmin: requireAdminEnv, requireStaff } = makeAdminGate(cfg);
+  const sessions = privateStore && cfg.adminToken ? makeStaffSession({ secret: cfg.adminToken, find: privateStore.findAdmin }) : null;
+  const { roleOf, gate, requireAdmin: requireAdminEnv, requireStaff, requireAny } = makeAdminGate(cfg, sessions);
   const adminBase = cfg.adminToken && cfg.adminPath ? cfg.adminPath : '';
   const adminLimit = rateLimit({ windowMs: 60 * 1000, max: 30 });
+  const byOf = req => (req.body && typeof req.body.by === 'string' ? req.body.by : '');
   const admin = {};
   for (const m of ['get', 'post', 'put']) admin[m] = (p, ...handlers) => { if (adminBase) app[m](adminBase + '/api' + p, adminLimit, gate, ...handlers); };
+  // То же для того, что панель перечитывает сама при каждом событии: чтение не должно тратить лимит сохранений
+  const liveLimit = rateLimit({ windowMs: 60 * 1000, max: 240 });
+  const adminLive = {};
+  for (const m of ['get', 'post']) adminLive[m] = (p, ...handlers) => { if (adminBase) app[m](adminBase + '/api' + p, liveLimit, gate, ...handlers); };
   // После КАЖДОГО успешного сохранения: сброс кэшей сервера (страница, база знаний и ответы помощника)
   // и мгновенное оповещение всех открытых вкладок — изменения сразу видны всем и не пропадают при перезагрузке
   const page = { v: -1, html: siteHtml };
@@ -200,8 +231,9 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
   // Проверка ADMIN_TOKEN для единой сессии защищённых вкладок админки (Оплата и API, Заказы, Роли, Telegram)
   admin.get('/session', requireAdmin, (req, res) => res.json({ ok: true, mode: panel ? 'panel' : 'env' }));
   admin.get('/orders', requireAdmin, (req, res) => res.json(service.admin.orders()));
+  // Архив: оплаченные и доставленные заказы, ?q= — номер, телефон или имя
+  admin.get('/orders/archive', requireAdmin, (req, res) => res.json(service.admin.archive(req.query && typeof req.query.q === 'string' ? req.query.q : '')));
   admin.get('/reviews', requireAdmin, (req, res) => res.json(service.admin.reviews()));
-  admin.get('/messages', requireAdmin, (req, res) => res.json(service.admin.messages()));
   admin.post('/reviews/:id/:action', requireAdmin, (req, res) => {
     const a = req.params.action;
     if (a !== 'approve' && a !== 'hide') return res.status(400).json({ error: 'bad_action' });
@@ -227,6 +259,10 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
   admin.post('/orders/:id/refund-confirm', requireAdmin, json, wrap(async (req, res) => {
     res.json(await service.admin.confirmRefund(req.params.id, { manual: !!(req.body && req.body.manual === true) }));
   }));
+  // Полный номер карты, счёта или телефона: только по отдельному нажатию, в списке заказов его нет
+  admin.post('/orders/:id/refund-target', requireAdmin, json, (req, res) => {
+    res.json(service.admin.refundTarget(req.params.id));
+  });
   admin.post('/orders/:id/refund-reset', requireAdmin, json, (req, res) => {
     res.json(service.admin.resetRefundDetails(req.params.id));
   });
@@ -239,24 +275,40 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
     res.json(service.admin.notified(req.params.id, req.body && req.body.by));
   });
 
-  // ---------- Сотрудники (младшие администраторы): STAFF_TOKEN, только заказы для уведомления клиентов ----------
-  // Изменения содержимого сайта: главный админ — всё; сотрудник — только товары и отзывы (как в его вкладках)
+  // ---------- Чаты поддержки: владелец или сотрудник, вошедший по PIN ----------
+  if (chat) {
+    const whoOf = req => (req.staff ? req.staff.name : byOf(req));
+    adminLive.get('/chats', requireAny, (req, res) => res.json(chat.list()));
+    adminLive.get('/chats/:id', requireAny, (req, res) => res.json(chat.get(req.params.id)));
+    adminLive.post('/chats/:id/reply', requireAny, json, (req, res) => res.json(chat.reply(req.params.id, req.body && req.body.text, whoOf(req), req.body && req.body.cid)));
+    adminLive.post('/chats/:id/read', requireAny, json, (req, res) => res.json(chat.markRead(req.params.id)));
+    adminLive.post('/chats/:id/priority', requireAny, json, (req, res) => res.json(chat.setPriority(req.params.id, req.body && req.body.priority)));
+    adminLive.post('/chats/:id/delete', requireAny, json, (req, res) => res.json(chat.del(req.params.id)));
+  }
+
+  // ---------- Сотрудники (младшие администраторы): STAFF_TOKEN + вход по PIN ----------
+  // Изменения содержимого сайта: главный админ — всё; сотрудник — только товары и отзывы, и только если это право ему выдано
   const jsonBig = express.json({ limit: '15mb' });
-  const byOf = req => (req.body && typeof req.body.by === 'string' ? req.body.by : '');
+
   if (content) {
     // Всё содержимое, включая отзывы на проверке: для владельца и сотрудника (верный токен проверяет gate).
     // Лимит свой: панель перечитывает содержимое после каждого нового отзыва и не должна тратить на это лимит сохранений
-    if (adminBase) app.get(adminBase + '/api/state', rateLimit({ windowMs: 60 * 1000, max: 240 }), gate, (req, res) => {
+    adminLive.get('/state', (req, res) => {
       const st = content.get(sectionsOf(req));
       if (!st.content) return res.status(404).json({ error: 'not_found' });
       res.json(st);
     });
     admin.post('/state/ops', requireAdmin, jsonBig, saved('content', req => content.applyOps(req.body && req.body.ops, 'admin', byOf(req))));
-    admin.post('/staff/state/ops', requireStaff, jsonBig, saved('content', req => content.applyOps(req.body && req.body.ops, 'staff', byOf(req))));
+    const staffMayEdit = (req, res, next) => {
+      const ops = (req.body && req.body.ops) || {};
+      if ((ops.products && !req.staff.canEditProducts) || (ops.reviews && !req.staff.canManageReviews)) return res.status(403).json({ error: 'no_permission' });
+      next();
+    };
+    admin.post('/staff/state/ops', requireStaff, jsonBig, staffMayEdit, saved('content', req => content.applyOps(req.body && req.body.ops, 'staff', req.staff.name)));
   }
   admin.get('/staff/orders', requireStaff, (req, res) => res.json(service.staff.orders()));
   admin.post('/staff/orders/:id/notified', requireStaff, json, (req, res) => {
-    res.json(service.staff.notified(req.params.id, req.body && req.body.by));
+    res.json(service.staff.notified(req.params.id, req.staff.name));
   });
   // Оплата банковским переводом: реквизиты и флажок хранятся в базе сервера
   admin.get('/bank-transfer', requireAdmin, (req, res) => res.json(service.admin.bankTransfer()));
@@ -275,20 +327,31 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
 
   // ---------- Закрытые настройки (администраторы, Telegram, IBAN, ключ API) — в базе сервера ----------
   if (privateStore) {
-    // Вход по PIN или email проверяет сервер (PIN-коды в базе только в виде хэшей) — вход с любого устройства.
-    // Подбор: не больше 5 неудачных попыток за 15 минут с одного адреса
+    // Вход по PIN проверяет сервер (PIN-коды в базе только в виде хэшей) — вход с любого устройства.
+    // С паролем сотрудника (STAFF_TOKEN) войти можно только младшим администратором и не со стартовым PIN: он известен всем
+    // Подбор: не больше 5 неудачных попыток за 15 минут с одного адреса. Удачный вход счёт не сбрасывает: иначе сотрудник
+    // со своим PIN подбирал бы чужие. С паролем сотрудника — ещё и не больше 20 неудач в час на всех, с любых адресов
+    let staffFails = [];
     const pinFails = new Map();
     const pinTimer = setInterval(() => { const lim = Date.now() - 15 * 60000; for (const [k, v] of pinFails) { const f = v.filter(t => t > lim); if (f.length) pinFails.set(k, f); else pinFails.delete(k); } }, 60000);
     if (pinTimer.unref) pinTimer.unref();
     admin.post('/pin-login', limitStrict, json, (req, res) => {
       const ip = req.ip || 'unknown';
       const fails = (pinFails.get(ip) || []).filter(t => t > Date.now() - 15 * 60000);
+      const staff = roleOf(req) === 'staff';
+      staffFails = staffFails.filter(t => t > Date.now() - 3600000);
+      if (staff && staffFails.length >= 20) { res.set('Retry-After', '3600'); return res.status(429).json({ error: 'too_many_attempts' }); }
       if (fails.length >= 5) { res.set('Retry-After', '900'); return res.status(429).json({ error: 'too_many_attempts' }); }
       if (privateStore.isEmpty()) return res.status(404).json({ error: 'no_server_admins' });
       const admin = privateStore.verifyLogin(req.body && req.body.login);
-      if (!admin) { fails.push(Date.now()); pinFails.set(ip, fails); return res.status(401).json({ error: 'bad_login', left: Math.max(0, 5 - fails.length) }); }
-      pinFails.delete(ip);
-      res.json({ ok: true, admin });
+      const foreign = !!admin && staff && admin.role !== 'junior';
+      if (!admin || foreign) {
+        fails.push(Date.now()); pinFails.set(ip, fails);
+        if (staff) staffFails.push(Date.now());
+        return foreign ? res.status(403).json({ error: 'owner_key_required' }) : res.status(401).json({ error: 'bad_login', left: Math.max(0, 5 - fails.length) });
+      }
+      if (staff && admin.pinDefault) return res.status(403).json({ error: 'default_pin' });
+      res.json({ ok: true, admin, ...(sessions && admin.role === 'junior' && !admin.pinDefault ? { session: sessions.issue(admin.id) } : {}) });
     });
     admin.get('/private', requireAdmin, (req, res) => res.json(privateStore.view()));
     admin.post('/private/migrate', requireAdmin, json, saved('private', req => privateStore.migrate(req.body)));

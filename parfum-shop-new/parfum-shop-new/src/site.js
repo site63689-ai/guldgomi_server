@@ -15,13 +15,6 @@ function injectServerState(html, state) {
   // замена через функцию: иначе сочетания $' и $& в тексте отзыва или товара портят страницу
   return html.replace(STATE_MARK, () => '<script id="serverStateScript">window.__SERVER_STATE__ = ' + json + ';</script>\n    ' + STATE_MARK);
 }
-// Облако (Supabase) для синхронизации чата поддержки — свой проект у каждого клиента, из переменных окружения
-function injectCloud(html, url, key) {
-  if (!url || !key) return html;
-  // библиотека облака подключается только когда облако настроено (иначе лишний внешний запрос)
-  return html.replace('<!--CLOUD_SDK-->', '<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>').replace("const SUPABASE_URL = '';", 'const SUPABASE_URL = ' + JSON.stringify(url) + ';')
-    .replace("const SUPABASE_PUBLISHABLE_KEY = '';", 'const SUPABASE_PUBLISHABLE_KEY = ' + JSON.stringify(key) + ';');
-}
 
 // Заголовок и превью ссылки (Instagram, Facebook, WhatsApp, Telegram, Viber) — из текущих настроек магазина,
 // по умолчанию на грузинском. Картинка превью — полный адрес (мессенджеры не понимают относительные ссылки).
@@ -53,4 +46,4 @@ function injectMeta(html, content, baseUrl, lang = 'ka') {
   }
   return out;
 }
-module.exports = { injectApiUrl, injectServerState, injectCloud, injectMeta, MARK };
+module.exports = { injectApiUrl, injectServerState, injectMeta, MARK };

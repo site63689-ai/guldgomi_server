@@ -1,24 +1,13 @@
 'use strict';
 /**
- * Живые данные магазина для ИИ-помощника и проверки наличия при заказе.
+ * Каталог из старого облака (Supabase, таблица site_state, строка id = 'main').
  *
- * Админка сайта сохраняет каталог, цены, описания, наличие и тексты доставки в облачную таблицу site_state
- * (Supabase, публичная строка id = 'main' — её же читает витрина у каждого посетителя). Сервер читает ту же строку
- * публичным ключом витрины, кэширует на несколько секунд и собирает из неё базу знаний по белому списку полей.
- * Поэтому изменения в админке попадают в ответы помощника без перезапуска сервера.
- *
- * Если облако недоступно, используется последний удачный снимок, а если его нет — статичный knowledge_base.md.
- * Ничего платного и никаких секретов: только публичный ключ, который и так есть в index.html.
+ * Нужен один раз: при первом запуске сервера с пустой базой каталог переносится отсюда (если заданы SUPABASE_URL и ключ).
+ * Дальше источник правды — база сервера, а облако не читается и не пишется. Страница сайта с облаком не связана вообще:
+ * чаты поддержки хранятся в базе сервера (chat-store.js).
  */
 const { buildKnowledge } = require('./knowledge');
 
-/** Достаёт адрес и публичный ключ Supabase из index.html (константы SUPABASE_URL и SUPABASE_PUBLISHABLE_KEY). */
-function readSupabaseFromHtml(html) {
-  const s = String(html || '');
-  const url = (/const\s+SUPABASE_URL\s*=\s*'([^']+)'/.exec(s) || [])[1] || '';
-  const key = (/const\s+SUPABASE_PUBLISHABLE_KEY\s*=\s*'([^']+)'/.exec(s) || [])[1] || '';
-  return { url, key };
-}
 
 function makeLiveKnowledge({ url, key, staticMd = '', stateId = 'main', ttlMs = 15000, timeoutMs = 4000, fetchImpl = globalThis.fetch, now = () => Date.now() }) {
   const base = String(url || '').trim().replace(/\/+$/, '');
@@ -72,4 +61,4 @@ function makeLiveKnowledge({ url, key, staticMd = '', stateId = 'main', ttlMs = 
   };
 }
 
-module.exports = { makeLiveKnowledge, readSupabaseFromHtml };
+module.exports = { makeLiveKnowledge };

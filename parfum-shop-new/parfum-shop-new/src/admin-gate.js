@@ -37,7 +37,7 @@ function bearer(req) {
   return m ? m[1] : '';
 }
 
-function makeAdminGate(cfg) {
+function makeAdminGate(cfg, sessions = null) {
   const isAdminKey = k => !!k && !!cfg.adminToken && safeEqual(k, cfg.adminToken);
   const isStaffKey = k => !!k && !!cfg.staffToken && safeEqual(k, cfg.staffToken);
 
@@ -56,12 +56,20 @@ function makeAdminGate(cfg) {
     if (!isAdminKey(bearer(req))) return notFound(res);
     next();
   }
-  /** Маршруты сотрудника: только STAFF_TOKEN */
+  /**
+   * Маршруты сотрудника: STAFF_TOKEN и пропуск, выданный после входа по PIN (заголовок X-Staff-Session).
+   * Права берутся из базы на каждом запросе; администратор — в req.staff
+   */
   function requireStaff(req, res, next) {
     if (!isStaffKey(bearer(req))) return notFound(res);
+    const a = sessions && sessions.check((req.headers && req.headers['x-staff-session']) || '');
+    if (!a || a.role !== 'junior') return res.status(401).json({ error: 'staff_session' });
+    req.staff = a;
     next();
   }
-  return { roleOf, gate, requireAdmin, requireStaff };
+  /** Общие разделы (чаты): владелец с ADMIN_TOKEN или сотрудник с пропуском */
+  const requireAny = (req, res, next) => (roleOf(req) === 'admin' ? next() : requireStaff(req, res, next));
+  return { roleOf, gate, requireAdmin, requireStaff, requireAny };
 }
 
 module.exports = { makeAdminGate, cleanAdminPath, deriveAdminPath, bearer, notFound };

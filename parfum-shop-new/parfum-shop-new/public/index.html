@@ -609,6 +609,7 @@
             </div>
             <div class="chat-container">
                 <div id="customerChatMessages" class="chat-messages"></div>
+                <div id="custChatStatus" class="field-hint" role="status" style="display:none; margin:0; padding:0.5rem 1.1rem;"></div>
                 <div class="chat-input-area">
                     <input type="text" id="customerChatInput" placeholder="დასვით კითხვა..." onkeydown="if(event.key==='Enter') sendCustomerMessage()">
                     <button type="button" class="btn" onclick="sendCustomerMessage()" id="btnSendChat">გაგზავნა</button>
@@ -878,7 +879,6 @@
       "approved": true
     }
   ],
-  "chatSessions": [],
   "messages": [],
   "story": {
     "title": {
@@ -900,27 +900,15 @@
 };
     </script>
 
-    <!--CLOUD_SDK-->
     <script>
-        // Облачная синхронизация чата поддержки (Supabase) — необязательна. Для каждого клиента свой проект:
-        // сервер подставляет значения из переменных SUPABASE_URL и SUPABASE_PUBLISHABLE_KEY. Пусто — облако выключено.
-        const SUPABASE_URL = '';
-        const SUPABASE_PUBLISHABLE_KEY = '';
-        const CLOUD_STATE_ID = 'main';
-        const supabaseClient = (SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY && window.supabase && typeof window.supabase.createClient === 'function')
-            ? window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY)
-            : null;
-
         const STATE_VERSION_KEY = 'shop_state_v1';
         const ORDERS_KEY = 'shop_customer_orders_v1';
         const CART_KEY = 'shop_cart_v1';
         const LANG_KEY = 'shop_lang';
-        const CHAT_SESSION_KEY = 'shop_chat_session_v1';
-        const CHAT_TTL_MS = 48 * 60 * 60 * 1000; // 48 часов тишины до автоудаления
+        const CHAT_KEY_STORE = 'shop_chat_key_v2'; // ключ личного чата: без него переписку не открыть
+        const CHAT_NAME_STORE = 'shop_chat_session_v1_name';
+        const ORDER_ATTEMPT_KEY = 'shop_order_attempt_v1'; // номер попытки оформления, на которую ещё нет ответа
 
-        // Адрес вашего серверного эндпоинта, который создаёт платёж в банке и возвращает { redirectUrl }.
-        // Пока он пуст — онлайн-оплата картой на сайте отключена (чтобы не создавать "оплаченные" заказы без оплаты).
-        const PAYMENT_BACKEND_URL = '';
         const FALLBACK_IMG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAyAAAAJYBAMAAABoWJ9DAAAAD1BMVEXz7unp4Nbo1rqgbDqLWitFzmXHAAAH7klEQVR42u3dQVIbVxQF0K8OgwylHXR5C9lABlm2BywhK3BpB9I0VUSdAcgYh48F9G/d3zp3YIOaFETH9z11S8BmV/IyHcvNZkj8ojYFiAARIEAECJAG2QIRIAIEiAABIkCAFJd7NQSIABEgQAQIEAECRIAAKZ7DBSJAgAgQIAIEiAABIkAECBABAkSAABEgQASIAAEiQIAIECACBIgAkVyQIxABIkCACBAgAgSIAAEiQCqZgAgQAQJEgAARIECKZ3A1BIgAESBApHuQCYgAESBAZB0gRyACRIAAcV6oIUAECBC5aZAjEAEi3YBMQASIAAHiUa+GAJHVg0xABIgAAeJRr4YAkdWDTEAEiPQDcgQiQOx0DQEiqwA5AhEg0g3IBMS/SSB2uoYAsUI0BIisHsRO1xAgdrqGALFCNASIFaIhQKwQDQFihQCRLkCsEA0BYoVoCBArREOAWCEaAsQK0RCJAbFCwkBMLCMLiImlIUCskFWAmFhGFhATqx8QE8vIAmJi9QNiYhlZQEysfkBMLCMLiInVD4iJFQaiIHYIEBOrHxATKwtEQewQICZWPyAmVhiIgtghQEysfkBMrCwQBQkDUZAsEAUJA1EQD3uBmFj9gJhYWSAKEgaiIFkgChIGoiBZIAoSBqIgldx1W5BhLKV8e8+BLrLZXeXTHmbhKK/c89UDRlbLgny/28uXCw8AablBnu/2n+746gEgLQvy493+4o6vHgDStCBj7d3xzY8D0qogtfeHFTy3MPRfkOcbxl9+JJAFCvL9lmENT78NKyjI+abxoo8F0rwgT7cNq3iGevGveGpQkMcbx4s/uriW1eKq4refzzt+eUBDWlw0efr79O38x9Ot1QNAFinI/sVflxwA0uSy+/jyWu5pf765egDIAgU5vfLW2weAlBZPg1S/3mFYyUszhz6fSN+/+uZbB4C03Oinytv1A0CaDKziVSdpA2uc78DNg8z4yp997Z3qASAGVjiIlyqGgXipYhaIgZUFYmBlgUwGVhbI3B5j7Z2x95dlLQNyaHQG8rkDtwtigWSBNFggQ+3/YOj+ZyIMfZ6BjLVNMXa+QhYAmfcMpHZN/XR6539wsyCHxl/2cOEBII0W+v7l936cX4C1rx8AssgZ4VhbFGPPG6Q1SAOP804Yvpz/eLq1eqB4KekyV0y+vPvArTekjce+duN+BefpTUEa9eNUu+20gge9LUGazat97ab9CgrSDqTd/jjVbjmtoCDNQFru833thn3/BWn1s04+5vHHzGf/m+1lH/fv32tvSONnCLczf9zqR1brZ2wv/Je/K0AeJ0rzZ9AvEtk5MVzuFT/PItvamNr5iXJLvgJrs5uOpZTd/y4nfz/Qae4Ou05f8FN9fLjpFuOxIYfN1gsUo3bIjP+oecyy1KeZ7seJx1xLfZaxhWPGR1nTp0lwzHwe8rl5Y1o1OA85fPjBuxe3Nzox/ODc0o5mZ+rT+1uiHY0vnbyPBMcC17IOFz+xY1YtdHFxusSExqJXe6fDW886wLjK5ffHk4udpZH1fIg2+F24QASIAAEiQIAIECACBIgAESBABAgQAQJEgAARIAIEiAABIkCACBAgcu1s4r6iv9734edfZF8+9lOUH+41RIAAESBABAgQAQJEgAgQIAIEiAABIkCACBABAkSAABEgQAQIEAEiQIAIECACBIgAASJABAgQAQJEgAARIEAEiAABIkCACBAgAgSIABEgQAQIEAECRIAAESACBIgAASKfzJ274ArZvXhvOgK5WjbbV27blVLKAUgCxsvWHICEaDyjALnC0rDUu+EAEjKrgES2A0gcB5CkaQUkjwNI0rQCEleP4mpvmoeGJI0rIGn1MLLiPICEeRhZQetDQwI9gIR5AAnzABLmASTMA0iYB5AwDyBhHkDCPICEeQAJ8wAyRzYFyIqu7wJJ9gDy+Wx9S9taFzqQsIUOJG2BAAlbIEDCFgiQsAUCJGyBAAlbIEDSBhaQsIEFJGxgAQkbWEDCBhaQsIEFJGxgAQkbWEDCBhaQsIEFJK0gQMIKAiSsIEBKwrNSQFIHFpCwgQUkrSBAwgoCJKwgQMIKAiSsIEDCCgIkrCBAwgoCJKwgQMIKAiSsIEDCCgIkrCBAwgoCJKwgQMIKAiSsIECKX05sYgHpZ2IBCSsIkLCCAAkrCJCwggDxsNfEAtLRxAISVhAgdoiJBaSjiQUkrCBA7BATC0hHEwtIWEGA2CEmFpCOJhYQI8vEAtLRxAoEuV/xZ9OQ7iYWkLCJFQjysNpP1mtD7oM+1wbIjU+sRJCHcsMTK7Ih9zc8sSJBHpYS+Vo0JGmSPASukHIXuUu/3v2Z0I8rTKyrfE6/A8HD3l4e9AKx1F1YBKIhVggQDbFCgGiIFQJEQ9wFWReVgGiIFQJEQ6wQIBpihQDRECsEiIZI0AoBoiECpKeXqwHREDsdiIZYIUA0RICsf6cD0RAB0tO3lQHREDsdiIYIkJV8qzgQDREg/TzIAqIhAgSIR71ANESA3MCjXiAaIkCAeNQLREMEyA086gWiIQIEiABZy28nAKIhAgSI80IgGiJAgAiQ2z4vBKIhAgSIAAFSXDkBoiECBIgAESBABEjp/2IvEA0RIEAECBABAkSAABEgxTO4QDREgAARIEAECBABIkCACBAgAgSIAAEiQAQIEAECRIAAESBABIgACc9v7oIf88/vGiJAgAiQXvMfHTEj96G8PuEAAAAASUVORK5CYII=';
         const FALLBACK_HERO = 'data:image/png;base64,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AgIICAICCAiptvMjgEGaiVNrPy0BICAICCAgCAhQsB8mjoAAuIBgPwEBQUAAAUFAAP1AQAAEREAABAQBAfQDAQEEhPFb+iHACM24KbellgAQEAQE0A8EBBAQBARAQAQEQEAQEEA/EBBAQBAQQEDIsakfAHR3+p8RWoR6u2oJgBEBsQYCAiAgCAggIAgIICAICKAfCAiAgAgIgIAgIICAICCAfiAggIAgIAACIiAAAoKAAP4lRQQEcAFBQAABQUAABERAAAQEAQH0AwEBBAQBAQQEAQEQkMl29n2Arpo5U3VnLQEgIAgIoB8ICCAgCAggIAgIgIAgIICAICCAgCAggH4gIAACIiAAAoKAAAKCgAACgoAAAoKAAOiHgAAICAICCAgCAggIAgIICAICICACAiAgCAggIOy+ue8BdNPMmMq7awkAAUFAAAFBQAABQUAAAUFAAAQEAQEEBAEBBAQBAQQEAQH0AwEBEBAEBBAQBAQQEAQEEBAEBEBABARAQBAQQEAQEEBAEBBAQBAQAAEREAAB4a7tfRegl2bElN7edwB6aUZM6e21BIB+ICCAgCAggIAgIICAICAAAoKAAAKCgAACgoAAAoKAAAKCgAAICAICCAgCAggIAgIICAICICACAiAgCAggIOy3v28DdNJMmNr7awkAAUFAAAFBQAABQUAAAaHi/r4F0EkzYWrvryUABAQBAQQEAQEEBAEBBAQBARAQBAQQEAQEEBAEBBAQBAQQEAQEQEAQEEBAEBBAQBAQQEAQEAABERAAAUFAAAVBQAABQUAAAUFAAAREQAAEBAEBBITdt/dNgF6aEVN6ey0BICAICCAgCAggIAgIICAICICAICCAgCAggIAgIICCICCAgFiDwrv7BkA3zYypvLuWABAQBAQQEAQEEBAEBBAQBARAQBAQQEAQEEBBEBBAQBAQwIwxZAQEQEAQEEBA2GFzXwfopxkyhTfXEgACgoAAAoKAAAqCgAACgoAACAgCAggIW/b2NYCOmilTd28tASAgCAigIAgIICAICCAgCAiAgCAggIAgIICAICCAgiAgAAIiIAACgoAAAoKAAAKCgAACgoAAKEj9jX0VoK9m0BTdWEsACAgCAggIAgIUCohJIyAAriAICCAgCAggIAgIICAICICCCAiAgCAggIAgIICAICCAgiAgAAIiIAACgoAAAoKAAP49RQQEcAVBQAAEREAABAQBARSE/f0JRCSnJDwfOhMAAAAASUVORK5CYII=';
         const LANGS = ['ru', 'ka', 'en'];
@@ -951,29 +939,11 @@
             toast._t = setTimeout(() => el.classList.remove('show'), 2200);
         }
 
-        /* ---------- изолированная сессия покупателя ---------- */
-        function getOrCreateCustomerChatSessionId() {
-            try {
-                let id = localStorage.getItem(CHAT_SESSION_KEY);
-                if (!id || !/^cust_[a-z0-9_]+$/i.test(id)) {
-                    const rnd = Math.random().toString(36).slice(2, 8).toUpperCase();
-                    id = 'cust_' + Date.now().toString(36).toUpperCase() + '_' + rnd;
-                    localStorage.setItem(CHAT_SESSION_KEY, id);
-                }
-                return id;
-            } catch (e) {
-                if (!window._memChatSessionId) {
-                    window._memChatSessionId = 'cust_' + Date.now().toString(36).toUpperCase();
-                }
-                return window._memChatSessionId;
-            }
-        }
-        const MY_CHAT_SESSION_ID = getOrCreateCustomerChatSessionId();
-
-        function shortSessionCode(id) {
-            const raw = String(id || '');
-            const parts = raw.split('_');
-            return parts[parts.length - 1] || raw.slice(-6);
+        // Случайный ключ из n байт (шестнадцатеричная запись)
+        function randomHex(n) {
+            const a = new Uint8Array(n);
+            crypto.getRandomValues(a);
+            return Array.from(a, b => b.toString(16).padStart(2, '0')).join('');
         }
 
         function toLangObj(v, fallback) {
@@ -982,39 +952,6 @@
             return { ru: s, ka: s, en: s };
         }
         const LEGACY_STATUS = { 'Новый / В обработке': 'new', 'Доставлен / Получен': 'delivered' };
-
-        function normalizeChatSession(sess, nowTs) {
-            const now = nowTs || Date.now();
-            const msgs = Array.isArray(sess.messages) ? sess.messages : [];
-            const lastMsg = msgs[msgs.length - 1];
-            const lastActivityAt = Number(sess.lastActivityAt) || (lastMsg && Number(lastMsg.ts)) || Number(sess.createdAt) || now;
-            return {
-                id: String(sess.id || ('cust_' + now)),
-                customerName: String(sess.customerName || ''),
-                priority: sess.priority === 'high' ? 'high' : 'normal',
-                createdAt: Number(sess.createdAt) || lastActivityAt,
-                lastActivityAt: lastActivityAt,
-                unreadForAdmin: Boolean(sess.unreadForAdmin),
-                messages: msgs.map(m => ({
-                    id: m.id || (now + Math.random()),
-                    sender: ['customer', 'ai', 'admin'].includes(m.sender) ? m.sender : 'customer',
-                    senderName: m.senderName ? String(m.senderName) : '',
-                    text: String(m.text || ''),
-                    time: String(m.time || ''),
-                    ts: Number(m.ts) || lastActivityAt,
-                    aiAnalysis: m.aiAnalysis || null
-                }))
-            };
-        }
-
-        function pruneExpiredChatSessions(targetState) {
-            const st = targetState || state;
-            if (!st || !Array.isArray(st.chatSessions)) return false;
-            const now = Date.now();
-            const before = st.chatSessions.length;
-            st.chatSessions = st.chatSessions.filter(s => (now - (Number(s.lastActivityAt) || now)) < CHAT_TTL_MS);
-            return st.chatSessions.length !== before;
-        }
 
         function normalizeState(s) {
             if (!s.settings) s.settings = {};
@@ -1031,11 +968,8 @@
                 p.variants = cleanClientVariants(p.variants);
             });
             if (!Array.isArray(s.reviews)) s.reviews = [];
-            if (!Array.isArray(s.messages)) s.messages = [];
-            if (!Array.isArray(s.chatSessions)) s.chatSessions = [];
-            const now = Date.now();
-            s.chatSessions = s.chatSessions.map(cs => normalizeChatSession(cs, now));
-            pruneExpiredChatSessions(s);
+            // переписка хранится на сервере; копия прежней версии больше не нужна
+            delete s.chatSessions; delete s.messages;
             if (!s.story) s.story = {};
             s.story.title = toLangObj(s.story.title);
             s.story.subtitle = toLangObj(s.story.subtitle);
@@ -1052,8 +986,6 @@
                 if (raw) {
                     const p = JSON.parse(raw);
                     if (p && p.localOnly) {
-                        // В браузере хранится только то, что принадлежит устройству: переписка с поддержкой
-                        ['chatSessions', 'messages'].forEach(k => { if (p[k] !== undefined) base[k] = p[k]; });
                         base.settings = Object.assign({}, base.settings, p.settings || {});
                     } else if (p && p.products) base = p;
                 }
@@ -1144,113 +1076,6 @@
         let selectedPaymentType = null;
         let quotaWarned = false;
 
-        /* ---------- облачная синхронизация Supabase ---------- */
-        // В облако уходят только публичные данные витрины и переписка (белый список)
-        function buildCloudStatePayload() {
-            pruneExpiredChatSessions(state);
-            const content = extractContent(state);
-            // Облако читается публичным ключом: отзывы на проверке туда не копируем — они хранятся в базе сервера
-            if (SERVER_MODE) content.reviews = content.reviews.filter(r => r.approved);
-            return Object.assign(content, cloneJ({ chatSessions: state.chatSessions || [], messages: state.messages || [] }));
-        }
-
-        // Переписка из облака могла быть изменена кем угодно с публичным ключом: берём только корректные записи
-        function cleanCloudChats(list) {
-            return list.filter(s => s && typeof s === 'object' && /^cust_[a-z0-9_]{1,60}$/i.test(String(s.id || '')))
-                .slice(0, 300)
-                .map(s => Object.assign({}, s, {
-                    customerName: String(s.customerName || '').slice(0, 80),
-                    priority: s.priority === 'high' ? 'high' : 'normal',
-                    messages: (Array.isArray(s.messages) ? s.messages : []).filter(m => m && typeof m === 'object' && typeof m.text === 'string').slice(-200)
-                }));
-        }
-
-        async function syncStateToCloud() {
-            if (!supabaseClient) return;
-            try {
-                const { error } = await supabaseClient
-                    .from('site_state')
-                    .upsert({
-                        id: CLOUD_STATE_ID,
-                        payload: buildCloudStatePayload(),
-                        updated_at: new Date().toISOString()
-                    }, { onConflict: 'id' });
-                if (error) console.error('Supabase site_state sync error:', error);
-            } catch (e) {
-                console.error('Supabase site_state network error:', e);
-            }
-        }
-
-        async function syncOrderToCloud(order) {
-            // С собственным сервером заказы хранятся в его базе: имя, телефон и адрес покупателя в облако не копируем
-            if (!supabaseClient || !order || SERVER_MODE || order.server) return;
-            try {
-                const { error } = await supabaseClient
-                    .from('orders')
-                    .upsert({
-                        id: String(order.id),
-                        track_code: String(order.id).replace(/^ORD-/i, ''),
-                        customer_name: String(order.name || ''),
-                        phone: String(order.phone || ''),
-                        address: String(order.address || ''),
-                        items: Array.isArray(order.items) ? order.items : [],
-                        total: Number(order.total || 0),
-                        method: String(order.method || 'courier'),
-                        status: String(order.status || 'new'),
-                        created_at_label: String(order.time || new Date().toLocaleString())
-                    }, { onConflict: 'id' });
-                if (error) console.error('Supabase orders insert error:', error);
-            } catch (e) {
-                console.error('Supabase orders network error:', e);
-            }
-        }
-
-        async function updateOrderStatusInCloud(orderId, status) {
-            if (!supabaseClient || !orderId) return;
-            try {
-                const { error } = await supabaseClient
-                    .from('orders')
-                    .update({ status: String(status) })
-                    .eq('id', String(orderId));
-                if (error) console.error('Supabase order status update error:', error);
-            } catch (e) {
-                console.error('Supabase order status network error:', e);
-            }
-        }
-
-        async function hydrateFromCloud() {
-            if (!supabaseClient) return;
-            try {
-                const { data: stateRow, error: stateErr } = await supabaseClient
-                    .from('site_state')
-                    .select('payload')
-                    .eq('id', CLOUD_STATE_ID)
-                    .maybeSingle();
-
-                if (SERVER_MODE && !stateErr && stateRow && stateRow.payload && typeof stateRow.payload === 'object') {
-                    // Из облака берём только переписку чатов: каталог, цены и настройки — только из центральной базы сервера
-                    const p = stateRow.payload;
-                    if (Array.isArray(p.chatSessions)) state.chatSessions = cleanCloudChats(p.chatSessions);
-                    if (Array.isArray(p.messages)) state.messages = p.messages.filter(m => m && typeof m === 'object' && typeof m.text === 'string').slice(-500);
-                    state = normalizeState(state);
-                    persist();
-                } else if (!stateErr && stateRow && stateRow.payload && typeof stateRow.payload === 'object') {
-                    const localOrders = Array.isArray(state.customerOrders) ? state.customerOrders : [];
-                    const merged = Object.assign({}, EMBEDDED_DEFAULT_STATE, stateRow.payload);
-                    merged.settings = Object.assign({}, EMBEDDED_DEFAULT_STATE.settings, stateRow.payload.settings || {});
-                    merged.customerOrders = localOrders;
-                    const hadExpired = pruneExpiredChatSessions(merged);
-                    state = normalizeState(merged);
-                    persist();
-                    if (hadExpired) syncStateToCloud();
-                }
-
-                renderPublic();
-            } catch (e) {
-                console.error('Supabase hydrate error:', e);
-            }
-        }
-
         const TRANSLATIONS = {
             ru: {
                 navShop: "Витрина", navDelivery: "Доставка", navReviews: "Отзывы", navChat: "Поддержка", navCart: "Корзина", navOrders: "Мои заказы",
@@ -1311,7 +1136,7 @@
                 orderOk: '🎉 Заказ {id} оформлен! Менеджер свяжется с вами в ближайшее время.',
                 payUnavailable: 'Онлайн-оплата картой пока недоступна. Выберите другой способ.',
                 payFailed: 'Не удалось создать платёж. Попробуйте позже или выберите другой способ.',
-                payOnlineOff: 'Онлайн-оплата скоро будет доступна', noMethods: 'Способы оплаты временно недоступны',
+                noMethods: 'Способы оплаты временно недоступны',
                 ordersNone: 'У вас пока нет оформленных заказов.', order: 'Заказ', status: 'Статус', items: 'Товары', sum: 'Сумма', pcs: 'шт.',
                 confirmRecv: 'Подтвердить: Товар получен', received: 'Получено', thanksRecv: 'Спасибо! Статус заказа обновлён.',
                 st_new: 'Новый / В обработке', st_pending_payment: 'Ожидает оплаты', st_delivered: 'Доставлен / Получен',
@@ -1319,10 +1144,6 @@
                 reviewSent: 'Отзыв отправлен на модерацию!', high: '🔴 Важный (Срочно)', normal: '🟡 Менее важный', aiLabel: 'Шаблонный помощник',
                 quota: 'Память браузера переполнена — изменения не сохранены. Удалите часть фото или используйте ссылки на изображения.',
                 phChat: 'Задайте вопрос...', phName: 'Имя', phReview: 'Ваш отзыв...', phAddress: 'Город, улица, дом, квартира...', phCustChatName: 'Ваше имя (необязательно)',
-                reply_delivery: 'Спасибо за вопрос! По Тбилиси и Кутаиси доставка курьером занимает 1–2 часа, в другие регионы — 1–3 рабочих дня. Если нужен нестандартный адрес или точное время — нажмите «Позвать оператора», чтобы подключился живой менеджер.',
-                reply_payment: 'Спасибо за вопрос! Оплатить заказ можно курьеру или на месте; онлайн-оплата картой подключается. По нестандартным вопросам оплаты позвоните {phone} или нажмите «Позвать оператора».',
-                reply_problem: 'Нам очень жаль, что возникла проблема! Шаблонный помощник не решает спорные ситуации — ваш чат автоматически отмечен как 🔴 Важный и передан живому менеджеру, он ответит быстрее. Телефон: {phone}.',
-                reply_general: 'Спасибо за обращение! Это автоматический ответ помощника. Спросите о товарах, ценах, доставке или оплате — или нажмите «Позвать оператора», чтобы поговорить с живым человеком.',
                 chatWelcome: 'Здравствуйте! Это ваш личный чат поддержки. Задайте вопрос — шаблонный помощник подскажет базовую информацию, а для сложных вопросов мы сразу подключим живого оператора.',
                 chatEscalatedToast: 'Чат отмечен как 🔴 Важный — живой оператор ответит быстрее!',
                 chatEscalatedNotice: '🔴 Покупатель запросил живого оператора. Диалог отмечен как «Важный».',
@@ -1335,7 +1156,7 @@
                 orderOk: '🎉 შეკვეთა {id} გაფორმებულია! მენეჯერი მალე დაგიკავშირდებათ.',
                 payUnavailable: 'ბარათით ონლაინ გადახდა ჯერ მიუწვდომელია. აირჩიეთ სხვა მეთოდი.',
                 payFailed: 'გადახდის შექმნა ვერ მოხერხდა. სცადეთ მოგვიანებით ან აირჩიეთ სხვა მეთოდი.',
-                payOnlineOff: 'ონლაინ გადახდა მალე ჩაირთვება', noMethods: 'გადახდის მეთოდები დროებით მიუწვდომელია',
+                noMethods: 'გადახდის მეთოდები დროებით მიუწვდომელია',
                 ordersNone: 'შეკვეთები ჯერ არ არის.', order: 'შეკვეთა', status: 'სტატუსი', items: 'პროდუქტები', sum: 'ჯამი', pcs: 'ც.',
                 confirmRecv: 'დადასტურება: მივიღე', received: 'მიღებულია', thanksRecv: 'მადლობა! სტატუსი განახლდა.',
                 st_new: 'ახალი / მუშავდება', st_pending_payment: 'ელოდება გადახდას', st_delivered: 'მიწოდებულია / მიღებულია',
@@ -1343,10 +1164,6 @@
                 reviewSent: 'შეფასება გაიგზავნა მოდერაციაზე!', high: '🔴 მნიშვნელოვანი (სასწრაფო)', normal: '🟡 ნაკლებად მნიშვნელოვანი', aiLabel: 'შაბლონური ასისტენტი',
                 quota: 'ბრაუზერის მეხსიერება გადავსებულია — ცვლილებები არ შეინახა. წაშალეთ ზოგიერთი ფოტო ან გამოიყენეთ ბმულები.',
                 phChat: 'დასვით კითხვა...', phName: 'სახელი', phReview: 'თქვენი შეფასება...', phAddress: 'ქალაქი, ქუჩა, სახლი, ბინა...', phCustChatName: 'თქვენი სახელი (არასავალდებულო)',
-                reply_delivery: 'მადლობა კითხვისთვის! თბილისსა და ქუთაისში კურიერით მიწოდება 1–2 საათია, სხვა რეგიონებში — 1–3 სამუშაო დღე. ცოცხალი ოპერატორისთვის დააჭირეთ „ოპერატორის მოხმობა“.',
-                reply_payment: 'მადლობა კითხვისთვის! შეკვეთის გადახდა შეიძლება კურიერთან ან ადგილზე. დეტალებისთვის დაგვირეკეთ: {phone} ან დააჭირეთ „ოპერატორის მოხმობა“.',
-                reply_problem: 'ვწუხვართ, რომ პრობლემა წარმოიშვა! ჩატი ავტომატურად მოინიშნა როგორც 🔴 მნიშვნელოვანი და გადაეცა მენეჯერს — მალე გიპასუხებთ. ტელეფონი: {phone}.',
-                reply_general: 'მადლობა მოთხოვნისთვის! ეს ასისტენტის ავტომატური პასუხია. მკითხეთ პროდუქტების, ფასების, მიწოდების ან გადახდის შესახებ — ან დააჭირეთ „ოპერატორის მოხმობას“, რომ ცოცხალ ადამიანს ესაუბროთ.',
                 chatWelcome: 'გამარჯობა! ეს არის თქვენი პირადი მხარდაჭერის ჩატი. დასვით კითხვა ან მოიხმეთ ცოცხალი ოპერატორი.',
                 chatEscalatedToast: 'ჩატი მოინიშნა როგორც 🔴 მნიშვნელოვანი!',
                 chatEscalatedNotice: '🔴 მყიდველმა მოითხოვა ცოცხალი ოპერატორი. ჩატი მონიშნულია „მნიშვნელოვნად“.',
@@ -1359,7 +1176,7 @@
                 orderOk: '🎉 Order {id} placed! Our manager will contact you shortly.',
                 payUnavailable: 'Online card payment is not available yet. Please choose another method.',
                 payFailed: 'Could not create the payment. Try again later or choose another method.',
-                payOnlineOff: 'Online payment coming soon', noMethods: 'Payment methods are temporarily unavailable',
+                noMethods: 'Payment methods are temporarily unavailable',
                 ordersNone: 'You have no orders yet.', order: 'Order', status: 'Status', items: 'Items', sum: 'Total', pcs: 'pcs',
                 confirmRecv: 'Confirm: Order received', received: 'Received', thanksRecv: 'Thank you! Order status updated.',
                 st_new: 'New / Processing', st_pending_payment: 'Awaiting payment', st_delivered: 'Delivered / Received',
@@ -1367,10 +1184,6 @@
                 reviewSent: 'Review sent for moderation!', high: '🔴 Important (Urgent)', normal: '🟡 Less Important', aiLabel: 'Template Assistant',
                 quota: 'Browser storage is full — changes were not saved. Remove some photos or use image links.',
                 phChat: 'Ask a question...', phName: 'Name', phReview: 'Your review...', phAddress: 'City, street, house, apartment...', phCustChatName: 'Your name (optional)',
-                reply_delivery: 'Thanks for your question! Courier delivery in Tbilisi and Kutaisi takes 1–2 hours, other regions 1–3 business days. Click "Call Operator" if you need a live manager.',
-                reply_payment: 'Thanks for your question! You can pay the courier or on the spot. For custom payment questions call {phone} or click "Call Operator".',
-                reply_problem: 'We are sorry about the problem! Our template assistant cannot handle disputes — your chat has been marked 🔴 Important and routed to a live manager for faster reply. Phone: {phone}.',
-                reply_general: 'Thank you for reaching out! This is an automatic reply from the assistant. Ask about products, prices, delivery or payment — or click "Call Operator" to talk to a live person.',
                 chatWelcome: 'Hello! This is your private support chat. Ask a question for an instant template tip, or click "Call Operator" for a live human reply.',
                 chatEscalatedToast: 'Chat marked 🔴 Important — a live operator will reply faster!',
                 chatEscalatedNotice: '🔴 Buyer requested a live operator. Marked as Important.',
@@ -1627,6 +1440,41 @@
 
         });
 
+        /* ---------- повтор заказа после обрыва связи, подтверждение получения, отправка в чат ---------- */
+        Object.assign(MSG.ru, {
+            orderUnknown: 'Связь прервалась, и мы не знаем, дошёл ли заказ до магазина.\n\nКорзина сохранена. Нажмите «Оформить заказ» ещё раз: если первый заказ принят, второй не создастся.',
+            orderPrev: 'Ваш прошлый заказ {id} на {sum} уже принят, он в разделе «Мои заказы».\n\nНовый заказ не создан, корзина сохранена. Нужен ещё один заказ — нажмите «Оформить заказ» ещё раз. Нужно исправить прошлый — напишите в «Поддержку».',
+            orderPrevPay: 'Ваш прошлый заказ {id} на {sum} уже принят и ждёт оплаты. Новый заказ не создан, корзина сохранена.\n\nПерейти к оплате прошлого заказа?',
+            rcvConfirm: 'Вы получили заказ {id}?\n\nПодтвердите, только если товар уже у вас.',
+            rcvKey: 'Подтвердить получение можно только в том браузере, где оформлен заказ. Напишите в «Поддержку» или позвоните в магазин.',
+            rcvChanged: 'Статус заказа изменился, страница обновлена.',
+            chatNotSent: 'Сообщение не отправлено. Проверьте интернет и отправьте ещё раз.',
+            chatSending: 'Отправляем…',
+            chatFull: 'В этом диалоге слишком много сообщений. Позвоните в магазин: {phone}'
+        });
+        Object.assign(MSG.en, {
+            orderUnknown: 'The connection was lost and we do not know whether the shop received your order.\n\nYour cart is saved. Press “Submit Order” again: if the first order was accepted, a second one will not be created.',
+            orderPrev: 'Your previous order {id} for {sum} has already been accepted, see “My Orders”.\n\nNo new order was created and your cart is saved. If you need one more order, press “Submit Order” again. To correct the previous one, write to “Support”.',
+            orderPrevPay: 'Your previous order {id} for {sum} has already been accepted and is awaiting payment. No new order was created and your cart is saved.\n\nGo to the payment for the previous order?',
+            rcvConfirm: 'Have you received order {id}?\n\nConfirm only if you already have the goods.',
+            rcvKey: 'You can confirm delivery only in the browser where the order was placed. Write to “Support” or call the shop.',
+            rcvChanged: 'The order status has changed, the page has been updated.',
+            chatNotSent: 'The message was not sent. Check your connection and send it again.',
+            chatSending: 'Sending…',
+            chatFull: 'This chat has too many messages. Please call the shop: {phone}'
+        });
+        Object.assign(MSG.ka, {
+            orderUnknown: 'კავშირი გაწყდა და არ ვიცით, მიიღო თუ არა მაღაზიამ თქვენი შეკვეთა.\n\nკალათა შენახულია. კიდევ ერთხელ დააჭირეთ „შეკვეთის გაფორმებას“: თუ პირველი შეკვეთა მიღებულია, მეორე არ შეიქმნება.',
+            orderPrev: 'თქვენი წინა შეკვეთა {id}, თანხა {sum}, უკვე მიღებულია და ჩანს „ჩემ შეკვეთებში“.\n\nახალი შეკვეთა არ შექმნილა, კალათა შენახულია. თუ კიდევ ერთი შეკვეთა გსურთ, ისევ დააჭირეთ „შეკვეთის გაფორმებას“. წინა შეკვეთის შესაცვლელად მიწერეთ „მხარდაჭერას“.',
+            orderPrevPay: 'თქვენი წინა შეკვეთა {id}, თანხა {sum}, უკვე მიღებულია და გადახდას ელოდება. ახალი შეკვეთა არ შექმნილა, კალათა შენახულია.\n\nგადავიდეთ წინა შეკვეთის გადახდაზე?',
+            rcvConfirm: 'მიიღეთ შეკვეთა {id}?\n\nდაადასტურეთ მხოლოდ მაშინ, თუ პროდუქტი უკვე თქვენთანაა.',
+            rcvKey: 'მიღების დადასტურება შესაძლებელია მხოლოდ იმ ბრაუზერში, სადაც შეკვეთა გაფორმდა. მიწერეთ „მხარდაჭერას“ ან დაურეკეთ მაღაზიას.',
+            rcvChanged: 'შეკვეთის სტატუსი შეიცვალა, გვერდი განახლდა.',
+            chatNotSent: 'შეტყობინება არ გაიგზავნა. შეამოწმეთ ინტერნეტი და გაგზავნეთ თავიდან.',
+            chatSending: 'იგზავნება…',
+            chatFull: 'ამ ჩატში ძალიან ბევრი შეტყობინებაა. დაურეკეთ მაღაზიას: {phone}'
+        });
+
         const PLACEHOLDERS = {
             customerChatInput: 'phChat',
             custChatNameInput: 'phCustChatName',
@@ -1668,12 +1516,6 @@
         }
 
         byId('logoClickArea').addEventListener('click', () => switchView('shop'));
-        // Сообщение покупателя в поддержку — дополнительно на сервер: владелец получит его в Telegram (на языке NOTIFY_LANG),
-        // даже если облачная синхронизация чата не настроена
-        function notifyServerChat(text) {
-            if (!serverBase()) return;
-            srvFetch('/api/v1/chat', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ text: String(text).slice(0, 1000), lang: currentLang }) }, 8000).catch(() => {});
-        }
 
         /* ---------- связь с сервером магазина: способы оплаты и заказы ---------- */
         const ONLINE_GATEWAYS = ['tbc', 'bog', 'stripe'];
@@ -1694,15 +1536,15 @@
                 return { ok: res.ok, status: res.status, data };
             } finally { clearTimeout(timer); }
         }
-        // Какие способы оплаты реально подключены на сервере (ключи введены). Если сервер недоступен — работает прежний режим.
+        // Какие способы оплаты реально подключены на сервере (ключи введены). Нет ответа — остаётся последний известный список.
         async function loadServerConfig(force) {
-            if (!serverBase()) { serverCfg = null; return null; }
+            if (!serverBase()) return null;
             if (!force && serverCfg && Date.now() - serverCfgAt < 60000) return serverCfg;
             try {
                 const r = await srvFetch('/api/v1/config', null, 6000);
                 if (!r.ok || !r.data || !Array.isArray(r.data.online) || !Array.isArray(r.data.offline)) throw new Error('bad config');
                 serverCfg = r.data; serverCfgAt = Date.now();
-            } catch (e) { serverCfg = null; }
+            } catch (e) { /* сеть недоступна: заказ всё равно проверит сервер */ }
             return serverCfg;
         }
 
@@ -1724,7 +1566,7 @@
                 if (serverCfg.offline.includes('transfer')) list.push({ id: 'transfer', enabled: true });
                 return list;
             }
-            if (s.showPayCard !== false) list.push({ id: 'api', enabled: !!PAYMENT_BACKEND_URL });
+            // Список с сервера ещё не получен: показываем способы, которым не нужен банк
             if (s.showPayCourier !== false) list.push({ id: 'courier', enabled: true });
             if (s.showPayCash !== false) list.push({ id: 'cash', enabled: true });
             return list;
@@ -1760,8 +1602,7 @@
             selectedPaymentType = null;
             const tiBox = byId('transferPayInfo'); if (tiBox) tiBox.style.display = 'none';
             if (first) selectPaymentMethod(first.id); else byId('apiPaymentFields').style.display = 'none';
-            const apiOff = methods.some(m => m.id === 'api' && !m.enabled);
-            note.textContent = !first ? msg('noMethods') : (apiOff ? msg('payOnlineOff') : '');
+            note.textContent = first ? '' : msg('noMethods');
             note.style.display = note.textContent ? 'block' : 'none';
         }
         let productSlideIndices = {};
@@ -2046,19 +1887,32 @@
         }
 
         /* ---------- заказы ---------- */
-        function newOrderId() {
-            let id;
-            do { id = 'ORD-' + Math.floor(100000 + Math.random() * 900000); } while ((state.customerOrders || []).some(o => o.id === id));
-            return id;
+        // Номер попытки оформления. Пока сервер не ответил, повторное нажатие отправляет тот же номер, и второй заказ не создаётся
+        const ORDER_ATTEMPT_TTL = 24 * 3600 * 1000;
+        let memAttempt = null; // если браузер не даёт сохранять данные
+        const goodAttempt = a => a && /^[a-f0-9]{32}$/.test(a.key) && Date.now() - a.at < ORDER_ATTEMPT_TTL;
+        function currentAttempt() { const saved = readJSON(ORDER_ATTEMPT_KEY, null); return goodAttempt(saved) ? saved : goodAttempt(memAttempt) ? memAttempt : null; }
+        function keepAttempt(a) { try { localStorage.setItem(ORDER_ATTEMPT_KEY, JSON.stringify(a)); memAttempt = null; } catch (e) { memAttempt = a; } }
+        function orderAttempt() {
+            let a = currentAttempt();
+            if (!a) { a = { key: randomHex(16), at: Date.now() }; keepAttempt(a); }
+            return a.key;
         }
+        // unsure — заказ ушёл на сервер, а понятного ответа нет. Пока это так, повтор решает сервер: товар мог закончиться
+        // как раз из-за этого заказа, и проверка корзины на странице не дала бы покупателю узнать, что заказ принят
+        function attemptUnsure(v) {
+            const a = currentAttempt();
+            if (a && v !== undefined && !!a.unsure !== v) keepAttempt(Object.assign({}, a, { unsure: v }));
+            return v === undefined ? !!(a && a.unsure) : v;
+        }
+        function endOrderAttempt() { memAttempt = null; try { localStorage.removeItem(ORDER_ATTEMPT_KEY); } catch (e) {} }
 
-        function finalizeOrder(order) {
-            state.customerOrders.unshift(order);
-            cart = []; persistCart(); markOrderPlaced();
-            persist(); updateCartUI(); closeCartModal(); renderCustomerOrders();
-            if (!order.server) syncOrderToCloud(order);
-            syncStateToCloud();
+        function saveServerOrder(order) {
+            state.customerOrders = [order].concat(state.customerOrders.filter(o => o.id !== order.id));
+            endOrderAttempt();
+            persist(); renderCustomerOrders();
         }
+        function orderPlaced() { cart = []; persistCart(); markOrderPlaced(); updateCartUI(); }
 
         // Заказ через сервер магазина: цену считает сервер, оплата — на странице банка
         async function submitOrderToServer(name, phone, address, lines) {
@@ -2067,31 +1921,41 @@
             btn.disabled = true;
             const method = selectedPaymentType;
             const online = isOnlineMethod(method);
+            let sent = false; // заказ уже ушёл на сервер: при обрыве связи он мог быть принят
             try {
                 // Каталог на сервере должен совпадать с витриной, иначе покупатель увидел бы одну сумму, а заплатил другую
-                const pr = await srvFetch('/api/v1/products', null, 8000);
-                if (!pr.ok || !Array.isArray(pr.data)) { alert(msg('serverErr')); return; }
-                const srvPrices = new Map(pr.data.map(p => [Number(p.id), Number(p.priceTetri)]));
-                if (!lines.every(l => srvPrices.get(l.p.id) === Math.round(l.p.price * 100))) { alert(msg('priceSync')); return; }
+                if (!attemptUnsure()) {
+                    const pr = await srvFetch('/api/v1/products', null, 8000);
+                    if (!pr.ok || !Array.isArray(pr.data)) { alert(msg('serverErr')); return; }
+                    const srvPrices = new Map(pr.data.map(p => [Number(p.id), Number(p.priceTetri)]));
+                    if (!lines.every(l => srvPrices.get(l.p.id) === Math.round(l.p.price * 100))) { alert(msg('priceSync')); return; }
+                }
 
+                const clientKey = orderAttempt();
+                sent = true; attemptUnsure(true);
                 const r = await srvFetch('/api/v1/orders', {
                     method: 'POST', headers: JSON_HEADERS,
                     // expectedTotalTetri — сумма, которую покупатель видит в корзине; сервер пересчитывает и сверяет её
-                    body: JSON.stringify({ customer: { name, phone, address }, items: lines.map(l => Object.assign({ id: l.p.id, qty: l.qty }, l.size ? { size: l.size } : {}, l.variantId ? { variantId: l.variantId } : {})), method, lang: currentLang, expectedTotalTetri: lines.reduce((sum, l) => sum + lineTetri(l), 0) })
-                }, 30000);
+                    body: JSON.stringify({ clientKey, customer: { name, phone, address }, items: lines.map(l => Object.assign({ id: l.p.id, qty: l.qty }, l.size ? { size: l.size } : {}, l.variantId ? { variantId: l.variantId } : {})), method, lang: currentLang, expectedTotalTetri: lines.reduce((sum, l) => sum + lineTetri(l), 0) })
+                }, 45000);
                 if (!r.ok || !r.data || !r.data.orderId) {
                     const code = r.data && r.data.error;
-                    if (code === 'method_unavailable') { await loadServerConfig(true); setupPaymentMethods(); alert(msg('payUnavailable')); }
+                    // Сервер рассмотрел заказ и отказал: принятого заказа с этим номером попытки точно нет
+                    if ((r.status >= 400 && r.status < 500 && code && code !== 'too_many_requests') || code === 'payment_create_failed') attemptUnsure(false);
+                    if (code === 'bad_items' && !lines.length) alert(msg('cartEmpty'));
+                    else if (code === 'method_unavailable') { await loadServerConfig(true); setupPaymentMethods(); alert(msg('payUnavailable')); }
                     else if (code === 'unknown_product') alert(msg('priceSync'));
-                    else if (code === 'out_of_stock') { alert(msg('cartHasOos')); hydrateFromCloud(); }
-                    else if (code === 'size_required' || code === 'size_unavailable') { alert(msg('cartSizeProblemGeneric')); hydrateFromCloud(); }
-                    else if (code === 'variant_required' || code === 'variant_unavailable') { alert(msg('cartVariantProblemGeneric')); hydrateFromCloud(); }
+                    else if (code === 'out_of_stock') { alert(msg('cartHasOos')); pullState(null); }
+                    else if (code === 'size_required' || code === 'size_unavailable') { alert(msg('cartSizeProblemGeneric')); pullState(null); }
+                    else if (code === 'variant_required' || code === 'variant_unavailable') { alert(msg('cartVariantProblemGeneric')); pullState(null); }
                     else if (code === 'bad_phone') { updatePhoneHint(true); alert(msg('badPhone') + '\n' + phoneHintText()); }
-                    else if (code === 'total_mismatch') { alert(msg('priceSync')); hydrateFromCloud(); }
+                    else if (code === 'total_mismatch') { alert(msg('priceSync')); pullState(null); }
                     else if (code === 'order_too_fast') alert(msg('orderTooFast', { s: 30 }));
                     else if (code === 'too_many_orders') alert(msg('tooManyOrders'));
                     else if (r.status === 429) alert(msg('tryLater'));
-                    else alert(online ? msg('payFailed') : msg('orderFailed'));
+                    else if (code === 'payment_create_failed') alert(msg('payFailed'));
+                    else if (r.ok || r.status >= 500) alert(msg('orderUnknown')); // ответа по существу нет: заказ мог быть принят
+                    else alert(msg('orderFailed'));
                     return;
                 }
                 const d = r.data;
@@ -2103,18 +1967,30 @@
                     status: pending ? 'pending_payment' : 'new', display: pending ? 'pending_payment' : 'new',
                     time: new Date().toLocaleString(), server: true, accessKey: d.accessKey || null, transfer: d.transfer || null
                 };
-                if (online) {
-                    if (!/^https:\/\//i.test(String(d.redirectUrl || ''))) { alert(msg('payFailed')); return; }
-                    state.customerOrders.unshift(order);
-                    cart = []; persistCart(); markOrderPlaced(); persist(); updateCartUI(); renderCustomerOrders();
-                    window.location.href = d.redirectUrl;
+                const bankUrl = /^https:\/\//i.test(String(d.redirectUrl || '')) ? d.redirectUrl : '';
+                const vars = { id: order.id, sum: order.total.toFixed(2) + ' ₾' };
+                if (d.changed && d.order) {
+                    // Прошлая попытка всё-таки дошла, а корзина или данные с тех пор другие: показываем то, что принял магазин
+                    const p = d.order;
+                    Object.assign(order, { name: p.name, phone: p.phone, address: p.address, method: p.method,
+                        items: p.items.map(i => ({ id: i.id, name: i.name, price: i.priceTetri / 100, qty: i.qty, ...(i.size ? { size: i.size } : {}), ...(i.variantId ? { variantId: i.variantId, variant: i.variant } : {}) })) });
+                    saveServerOrder(order);
+                    if (!bankUrl) alert(msg('orderPrev', vars));
+                    else if (confirm(msg('orderPrevPay', vars))) window.location.href = bankUrl;
                     return;
                 }
-                finalizeOrder(order);
-                if (method === 'transfer' && order.transfer) alert(msg('orderOkTransfer', { id: order.id, sum: order.total.toFixed(2) + ' ₾', details: transferLines(order.transfer).join('\n') }));
-                else alert(msg('orderOk', { id: order.id }));
+                saveServerOrder(order);
+                if (pending) {
+                    if (!bankUrl) { alert(msg('payFailed')); return; }
+                    orderPlaced();
+                    window.location.href = bankUrl;
+                    return;
+                }
+                orderPlaced(); closeCartModal();
+                if (method === 'transfer' && order.transfer) alert(msg('orderOkTransfer', Object.assign({ details: transferLines(order.transfer).join('\n') }, vars)));
+                else alert(msg('orderOk', vars));
             } catch (e) {
-                alert(online ? msg('payFailed') : msg('orderFailed'));
+                alert(msg(sent ? 'orderUnknown' : 'serverErr'));
             } finally { btn.disabled = false; }
         }
 
@@ -2123,13 +1999,14 @@
             const phone = composePhone();
             const address = byId('orderAddress').value.trim();
             const lines = cartLines();
-            if (!lines.length) { alert(msg('cartEmpty')); return; }
+            const unsure = attemptUnsure(); // прошлая попытка без ответа: состав корзины проверит сервер
+            if (!lines.length && !unsure) { alert(msg('cartEmpty')); return; }
             if (!name || !phone || !address) { alert(msg('fillAll')); return; }
             if (!phoneInputValid() || !phoneValid(phone)) { updatePhoneHint(true); alert(msg('badPhone') + '\n' + phoneHintText()); return; }
-            if (lines.some(l => l.p.inStock === false)) { alert(msg('cartHasOos')); return; }
-            const badSize = lines.find(sizeProblem);
+            if (!unsure && lines.some(l => l.p.inStock === false)) { alert(msg('cartHasOos')); return; }
+            const badSize = !unsure && lines.find(sizeProblem);
             if (badSize) { alert(msg('cartSizeProblem', { name: getLocalized(badSize.p.name) })); return; }
-            const badVariant = lines.find(variantProblem);
+            const badVariant = !unsure && lines.find(variantProblem);
             if (badVariant) { alert(msg('cartVariantProblem', { name: getLocalized(badVariant.p.name) })); return; }
             if (!selectedPaymentType) { alert(msg('noMethods')); return; }
             const waitS = orderCooldownLeft();
@@ -2137,36 +2014,9 @@
             // Мягкая проверка адреса: только предупреждение, покупатель может подтвердить свой адрес и оформить заказ
             if (addressLooksOff(address)) { updateAddressHint(); if (!confirm(msg('addrConfirm', { a: address }))) return; }
 
-            if (serverCfg) { await submitOrderToServer(name, phone, address, lines); return; }
-
-            const order = {
-                id: newOrderId(), name, phone, address,
-                items: lines.map(l => ({ id: l.p.id, name: l.p.name, price: linePrice(l), qty: l.qty, ...(l.size ? { size: l.size } : {}), ...(l.variant ? { variantId: l.variant.id, variant: l.variant.label } : {}) })),
-                total: cartTotal(), method: selectedPaymentType,
-                status: selectedPaymentType === 'api' ? 'pending_payment' : 'new',
-                time: new Date().toLocaleString()
-            };
-
-            if (selectedPaymentType === 'api') {
-                if (!PAYMENT_BACKEND_URL) { alert(msg('payUnavailable')); return; }
-                try {
-                    const res = await fetch(PAYMENT_BACKEND_URL, {
-                        method: 'POST', headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ orderId: order.id, items: order.items.map(i => ({ id: i.id, qty: i.qty, ...(i.size ? { size: i.size } : {}) })), customer: { name, phone, address }, lang: currentLang, gateway: state.settings.gateway })
-                    });
-                    const data = await res.json();
-                    if (!res.ok || !data.redirectUrl) throw new Error('bad response');
-                    state.customerOrders.unshift(order);
-                    cart = []; persistCart(); markOrderPlaced(); persist();
-                    await syncOrderToCloud(order);
-                    window.location.href = data.redirectUrl;
-                } catch (e) {
-                    alert(msg('payFailed'));
-                }
-                return;
-            }
-            finalizeOrder(order);
-            alert(msg('orderOk', { id: order.id }));
+            // Заказ существует, только если его принял сервер. Без ответа сервера ничего не считается оформленным
+            if (!serverBase()) { alert(msg('serverErr')); return; }
+            await submitOrderToServer(name, phone, address, lines);
         }
 
         /* ---------- «Мои заказы»: статусы, трекинг, подтверждение получения ---------- */
@@ -2215,7 +2065,7 @@
             ord.status = pub.display;
         }
 
-        // Ответ сервера о заказе. Оплаченный и доставленный заказ сервер через несколько часов удаляет (410): на устройстве он остаётся в истории.
+        // Ответ сервера о заказе. 410 — заказ был оплачен и доставлен, прежняя версия сервера такие удаляла: на устройстве он остаётся в истории.
         // Неизвестный серверу заказ (404) до перезагрузки страницы больше не запрашиваем
         const missingOrders = new Set();
         const isGone = o => !!o.gone || missingOrders.has(o.id);
@@ -2277,16 +2127,19 @@
         async function confirmOrderReceived(orderId) {
             const ord = (state.customerOrders || []).find(o => o.id === orderId);
             if (!ord) return;
+            if (!confirm(msg('rcvConfirm', { id: ord.id }))) return;
             if (ord.server) {
                 try {
-                    const r = await srvFetch('/api/v1/orders/received', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ orderId: ord.id, phone: ord.phone }) }, 10000);
-                    if (!r.ok) { alert(msg('serverErr')); return; }
+                    // Ключ заказа есть только в браузере, где он оформлен
+                    const r = await orderPost('received', ord, { accessKey: ord.accessKey });
+                    if (!r.ok) {
+                        if (r.status === 409) { await refreshOneOrder(ord); alert(msg('rcvChanged')); }
+                        else alert(msg(r.data && r.data.error === 'bad_order_key' ? 'rcvKey' : r.status === 429 ? 'tryLater' : 'serverErr'));
+                        return;
+                    }
                     applyServerStatus(ord, r.data);
                 } catch (e) { alert(msg('serverErr')); return; }
-            } else {
-                ord.status = 'delivered';
-                updateOrderStatusInCloud(orderId, 'delivered');
-            }
+            } else ord.status = 'delivered';
             persist();
             renderCustomerOrders();
             alert(msg('thanksRecv'));
@@ -2314,7 +2167,6 @@
             if (!confirm(msg('custCancelConfirm', { id: ord.id }))) return;
             if (ord.status !== 'new') { alert(msg('custCancelLate')); return; }
             ord.status = 'cancelled';
-            updateOrderStatusInCloud(ord.id, 'cancelled');
             persist(); renderCustomerOrders();
             alert(msg('custCancelOk'));
         }
@@ -2472,125 +2324,80 @@
             else toast(msg('payReturnFail'));
         }
 
-        /* ---------- ИИ-ассистент и изолированные чаты покупателей ---------- */
-        const KW = {
-            problem: [
-                'брак', 'проблем', 'ошибк', 'претензи', 'жалоб', 'не пришл', 'не приш', 'испорчен', 'возврат', 'верните', 'обман', 'мошен', 'деньги', 'списал', 'плохо', 'разбит', 'просроч', 'срочн', 'оператор', 'человек', 'админ', 'менеджер', 'скандал', 'конфликт', 'ужас', 'аллерг',
-                'problem', 'issue', 'broken', 'damaged', 'refund', 'complain', 'scam', 'not arrived', 'defect', 'wrong', 'urgent', 'operator', 'human', 'manager', 'allerg',
-                'პრობლემ', 'დეფექტ', 'გატეხ', 'თანხა', 'დაბრუნ', 'ჩივილ', 'გაფუჭ', 'ოპერატორ', 'მენეჯერ', 'სასწრაფ'
-            ],
-            delivery: ['доставк', 'курьер', 'идёт', 'идет', 'привез', 'срок', 'deliver', 'courier', 'shipping', 'shipment', 'arrive', 'how long', 'მიწოდ', 'კურიერ', 'ჩამოვა'],
-            payment: ['оплат', 'карт', 'заплат', 'цена', 'стоит', 'стоимост', 'перевод', 'iban', 'чек', 'pay', 'card', 'price', 'cost', 'invoice', 'გადახდ', 'ბარათ', 'ფას', 'ღირ']
-        };
+        /* ---------- шаблонный помощник и личный чат покупателя ---------- */
+        const shopPhone = () => (state.settings && state.settings.phone) || '';
 
-        function analyzeSupportMessage(text) {
-            const l = text.toLowerCase();
-            const has = arr => arr.some(k => l.includes(k));
-            let category = 'general', priority = 'normal';
-            if (has(KW.problem)) { category = 'problem'; priority = 'high'; }
-            else if (has(KW.delivery)) category = 'delivery';
-            else if (has(KW.payment)) category = 'payment';
-            const phone = (state.settings && state.settings.phone) || '';
-            return { category, priority, aiReply: msg('reply_' + category, { phone }) };
-        }
-
-        function getCustomerChatSession(sessionId, createIfMissing) {
-            pruneExpiredChatSessions(state);
-            if (!Array.isArray(state.chatSessions)) state.chatSessions = [];
-            let sess = state.chatSessions.find(s => s.id === sessionId);
-            if (!sess && createIfMissing) {
-                const now = Date.now();
-                let savedName = '';
-                try { savedName = localStorage.getItem(CHAT_SESSION_KEY + '_name') || ''; } catch (e) {}
-                sess = {
-                    id: sessionId,
-                    customerName: savedName,
-                    priority: 'normal',
-                    createdAt: now,
-                    lastActivityAt: now,
-                    unreadForAdmin: false,
-                    messages: []
-                };
-                state.chatSessions.unshift(sess);
+        // Переписка хранится на сервере магазина. Открыть её можно только с ключом, который есть лишь в этом браузере
+        let myChat = null, chatError = '', chatBusy = false, chatSeq = 0, memChatKey = '';
+        const chatDrafts = new Map(); // неотправленные сообщения, текст → номер: повтор в течение 2 минут уходит с тем же номером и не появляется в чате дважды
+        try { localStorage.removeItem('shop_chat_session_v1'); } catch (e) {}
+        function chatKey(create) {
+            let k = '';
+            try { k = localStorage.getItem(CHAT_KEY_STORE) || ''; } catch (e) {}
+            if (!/^[a-f0-9]{64}$/.test(k)) k = memChatKey;
+            if (!k && create) {
+                k = memChatKey = randomHex(32);
+                try { localStorage.setItem(CHAT_KEY_STORE, k); } catch (e) {}
             }
-            return sess || null;
+            return k;
+        }
+        const chatPost = (path, body) => srvFetch('/api/v1/chat' + path, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body) }, 15000);
+        function chatName() { try { return localStorage.getItem(CHAT_NAME_STORE) || ''; } catch (e) { return ''; } }
+
+        async function loadChat() {
+            const key = chatKey(false);
+            if (!key || !serverBase() || chatBusy) return;
+            const n = ++chatSeq;
+            try {
+                const r = await chatPost('/history', { key });
+                if (n !== chatSeq || !r.ok || !r.data) return; // пока ждали ответ, чат уже обновился
+                myChat = r.data.chat || null;
+                renderChats();
+            } catch (e) { /* сеть недоступна — остаётся то, что на экране */ }
         }
 
         function updateCustomerSessionName(rawName) {
-            const clean = String(rawName || '').trim().slice(0, 60);
-            try { localStorage.setItem(CHAT_SESSION_KEY + '_name', clean); } catch (e) {}
-            const sess = getCustomerChatSession(MY_CHAT_SESSION_ID, false);
-            if (sess) {
-                sess.customerName = clean;
-                saveData();
-            }
+            const name = String(rawName || '').trim().slice(0, 60);
+            try { localStorage.setItem(CHAT_NAME_STORE, name); } catch (e) {}
+            if (myChat && serverBase()) chatPost('/name', { key: chatKey(false), name }).catch(() => {});
         }
 
-        function escalateCustomerChat() {
-            const sess = getCustomerChatSession(MY_CHAT_SESSION_ID, true);
-            const now = Date.now();
-            const timeStr = new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            sess.priority = 'high';
-            sess.lastActivityAt = now;
-            sess.unreadForAdmin = true;
-            sess.messages.push({
-                id: now,
-                sender: 'customer',
-                senderName: sess.customerName || '',
-                text: msg('chatEscalatedNotice'),
-                time: timeStr,
-                ts: now,
-                aiAnalysis: { category: 'problem', priority: 'high', summary: 'Escalated by buyer' }
-            });
-            if (sess.messages.length > 200) sess.messages.splice(0, sess.messages.length - 200);
-            notifyServerChat('🔴 #' + shortSessionCode(sess.id) + ' — ' + msg('chatEscalatedNotice'));
-            saveData();
-            toast(msg('chatEscalatedToast'));
-        }
-
-        function sendCustomerMessage() {
-            const input = byId('customerChatInput');
-            const text = input.value.trim();
-            if (!text) return;
-            const now = Date.now();
-            const timeStr = new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            const sess = getCustomerChatSession(MY_CHAT_SESSION_ID, true);
+        // Возвращает true, только когда сервер подтвердил, что сообщение сохранено
+        async function postChat(text, opts) {
+            if (chatBusy) return false;
             const nameInput = byId('custChatNameInput');
-            if (nameInput && nameInput.value.trim()) {
-                sess.customerName = nameInput.value.trim().slice(0, 60);
-                try { localStorage.setItem(CHAT_SESSION_KEY + '_name', sess.customerName); } catch (e) {}
-            }
-            const a = analyzeSupportMessage(text);
-            if (a.priority === 'high') sess.priority = 'high';
-            sess.lastActivityAt = now;
-            sess.unreadForAdmin = true;
-            sess.messages.push({
-                id: now,
-                sender: 'customer',
-                senderName: sess.customerName || '',
-                text,
-                time: timeStr,
-                ts: now,
-                aiAnalysis: { category: a.category, priority: a.priority, summary: text }
-            });
-            sess.messages.push({
-                id: now + 1,
-                sender: 'ai',
-                senderName: '',
-                text: a.aiReply,
-                time: timeStr,
-                ts: now + 1
-            });
-            if (sess.messages.length > 200) sess.messages.splice(0, sess.messages.length - 200);
-            notifyServerChat('#' + shortSessionCode(sess.id) + ': ' + text);
-            input.value = '';
-            saveData();
+            const name = ((nameInput && nameInput.value.trim()) || chatName()).slice(0, 60);
+            if (name) { try { localStorage.setItem(CHAT_NAME_STORE, name); } catch (e) {} }
+            const draft = chatDrafts.get(text);
+            if (!draft || Date.now() - draft.at > 120000) chatDrafts.set(text, { cid: randomHex(16), at: Date.now() });
+            chatBusy = true; chatError = ''; renderChatStatus();
+            let ok = false;
+            try {
+                if (!serverBase()) throw new Error('no server');
+                const r = await chatPost('', Object.assign({ key: chatKey(true), cid: chatDrafts.get(text).cid, text, lang: currentLang, name }, opts));
+                if (r.ok && r.data && r.data.chat) { ok = true; myChat = r.data.chat; chatDrafts.delete(text); chatSeq++; }
+                else chatError = r.data && r.data.error === 'chat_full' ? 'chatFull' : r.status === 429 || r.status === 503 ? 'tryLater' : 'chatNotSent';
+            } catch (e) { chatError = 'chatNotSent'; }
+            chatBusy = false;
+            renderChats();
+            return ok;
+        }
+
+        async function escalateCustomerChat() {
+            if (await postChat(msg('chatEscalatedNotice'), { operator: true })) toast(msg('chatEscalatedToast'));
+        }
+
+        async function sendCustomerMessage() {
+            const input = byId('customerChatInput');
+            const text = input.value.trim().slice(0, 1000);
+            if (!text) return;
+            // Текст исчезает из поля только после того, как сервер его сохранил
+            if (await postChat(text, { auto: true }) && input.value.trim().slice(0, 1000) === text) input.value = '';
         }
 
         /* ---------- сохранение ---------- */
         function persist() {
             try {
-                pruneExpiredChatSessions(state);
                 let rest = Object.assign({}, state);
                 const orders = rest.customerOrders || [];
                 delete rest.customerOrders;
@@ -2599,8 +2406,8 @@
                     const localSettings = {};
                     Object.keys(state.settings || {}).forEach(k => { if (!PUBLIC_SETTING_KEYS.includes(k)) localSettings[k] = state.settings[k]; });
                     const saved = readJSON(STATE_VERSION_KEY, {});
-                    ['products', 'reviews', 'story'].forEach(k => { delete saved[k]; });
-                    rest = Object.assign(saved, { localOnly: true, chatSessions: state.chatSessions, messages: state.messages, settings: localSettings });
+                    ['products', 'reviews', 'story', 'chatSessions', 'messages'].forEach(k => { delete saved[k]; });
+                    rest = Object.assign(saved, { localOnly: true, settings: localSettings });
                 }
                 localStorage.setItem(STATE_VERSION_KEY, JSON.stringify(rest));
                 // Заказы, оформленные тем временем в другой вкладке, не затираем: вместе с ними пропал бы и ключ для возврата
@@ -2613,7 +2420,6 @@
         function saveData() {
             persist();
             renderPublic();
-            syncStateToCloud();
         }
 
         /* ---------- мгновенные обновления у всех открытых вкладок ---------- */
@@ -2654,15 +2460,22 @@
                 if (h === d.h) { refreshOneOrder(o); return; }
             }
         }
+        // В событии только отпечаток номера диалога: чужие чаты по нему не узнать
+        async function onChatEvent(d) {
+            if (!myChat) return;
+            const h = await orderHashOf(myChat.id);
+            if (h === null || h === d.h) loadChat();
+        }
         function startLiveSync() {
             if (!SERVER_MODE || !serverBase() || liveSource) return;
             const onState = d => { if (d.v > stateVersion) pullState(d.v === stateVersion + 1 ? d.sections : null); };
-            const catchUp = () => { refreshServerOrders(); };
+            const catchUp = () => { refreshServerOrders(); loadChat(); };
             if (typeof EventSource === 'function') {
                 liveSource = new EventSource(serverBase() + '/api/v1/events');
                 liveSource.addEventListener('hello', e => { try { const d = JSON.parse(e.data); if (d.v !== stateVersion) pullState(null); } catch (x) {} catchUp(); });
                 liveSource.addEventListener('state', e => { try { onState(JSON.parse(e.data)); } catch (x) {} });
                 liveSource.addEventListener('order', e => { try { onOrderEvent(JSON.parse(e.data)); } catch (x) {} });
+                liveSource.addEventListener('chat', e => { try { onChatEvent(JSON.parse(e.data)); } catch (x) {} });
                 liveSource.addEventListener('config', () => {
                     const before = methodsSignature();
                     loadServerConfig(true).then(() => { if (byId('cartModal').style.display === 'flex' && methodsSignature() !== before) setupPaymentMethods(); });
@@ -2680,7 +2493,7 @@
             try {
                 const r = await fetchState('');
                 if (r.ok && r.data && r.data.content) { SERVER_MODE = true; applyServerContent(r.data.content, r.data.v); persist(); renderPublic(); }
-            } catch (e) { /* сервер недоступен: остаётся прежний режим (облако и кэш устройства) */ }
+            } catch (e) { /* сервер недоступен: остаётся содержимое самой страницы */ }
         }
 
         /* ---------- навигация ---------- */
@@ -2692,12 +2505,11 @@
             Object.keys(NAV_IDS).forEach(k => byId(NAV_IDS[k]).classList.toggle('active', k === viewName));
             if (viewName === 'orders') {
                 renderCustomerOrders();
-                hydrateFromCloud();
                 refreshServerOrders();
             }
             if (viewName === 'chat') {
                 renderChats();
-                hydrateFromCloud();
+                loadChat();
             }
             window.scrollTo(0, 0);
         }
@@ -2786,18 +2598,22 @@
             updateCartUI();
         }
 
+        const chatTime = ts => (Number(ts) ? new Date(Number(ts)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
+        function renderChatStatus() {
+            const el = byId('custChatStatus');
+            if (!el) return;
+            el.textContent = chatBusy ? msg('chatSending') : chatError ? msg(chatError, { phone: shopPhone() }) : '';
+            el.classList.toggle('warn', !chatBusy && !!chatError);
+            el.style.display = el.textContent ? 'block' : 'none';
+            ['btnSendChat', 'btnEscalateChat'].forEach(id => { const b = byId(id); if (b) b.disabled = chatBusy; });
+        }
         function renderChats() {
             const c = byId('customerChatMessages');
             if (!c) return;
-            const sess = getCustomerChatSession(MY_CHAT_SESSION_ID, false);
+            const sess = myChat;
+            renderChatStatus();
             const nameInput = byId('custChatNameInput');
-            if (nameInput && !nameInput.value) {
-                let savedName = (sess && sess.customerName) || '';
-                if (!savedName) {
-                    try { savedName = localStorage.getItem(CHAT_SESSION_KEY + '_name') || ''; } catch (e) {}
-                }
-                if (savedName) nameInput.value = savedName;
-            }
+            if (nameInput && !nameInput.value && document.activeElement !== nameInput) nameInput.value = (sess && sess.customerName) || chatName();
             const prioBadge = byId('custChatPriorityBadge');
             if (prioBadge) {
                 const isHigh = sess && sess.priority === 'high';
@@ -2811,13 +2627,13 @@
             }
             c.innerHTML = msgs.map(m => {
                 if (m.sender === 'ai') {
-                    return `<div class="chat-msg ai"><div class="ai-badge">${esc(msg('aiLabel'))} • ${esc(m.time || '')}</div><div>${esc(m.text)}</div></div>`;
+                    return `<div class="chat-msg ai"><div class="ai-badge">${esc(msg('aiLabel'))} • ${esc(chatTime(m.ts))}</div><div>${esc(m.text)}</div></div>`;
                 }
                 if (m.sender === 'admin') {
                     const opName = m.senderName || msg('chatOperatorPrefix');
-                    return `<div class="chat-msg operator"><div class="chat-sender-tag"><span>👤 ${esc(opName)}</span><span>${esc(m.time || '')}</span></div><div>${esc(m.text)}</div></div>`;
+                    return `<div class="chat-msg operator"><div class="chat-sender-tag"><span>👤 ${esc(opName)}</span><span>${esc(chatTime(m.ts))}</span></div><div>${esc(m.text)}</div></div>`;
                 }
-                return `<div class="chat-msg customer"><div class="chat-sender-tag"><span>${esc(m.senderName || msg('chatGuestLabel'))}</span><span>${esc(m.time || '')}</span></div><div>${esc(m.text)}</div></div>`;
+                return `<div class="chat-msg customer"><div class="chat-sender-tag"><span>${esc(m.senderName || sess.customerName || msg('chatGuestLabel'))}</span><span>${esc(chatTime(m.ts))}</span></div><div>${esc(m.text)}</div></div>`;
             }).join('');
             c.scrollTop = c.scrollHeight;
         }
@@ -2849,19 +2665,11 @@
             byId('reviewForm').reset();
         }
 
-        /* ---------- периодическая очистка просроченных чатов (48ч) и авто-обновление ---------- */
-        setInterval(() => {
-            if (pruneExpiredChatSessions(state)) {
-                persist();
-                renderChats();
-                syncStateToCloud();
-            }
-        }, 60 * 1000);
-
+        /* ---------- страховка для чата: пока он открыт, сверяемся с сервером, даже если мгновенные обновления не дошли ---------- */
         setInterval(() => {
             const chatOpen = byId('chatView') && byId('chatView').style.display !== 'none';
-            if (chatOpen) hydrateFromCloud();
-        }, 12 * 1000);
+            if (chatOpen && !document.hidden) loadChat();
+        }, 15 * 1000);
 
         /* ---------- запуск ---------- */
         applyTranslations();
@@ -2878,11 +2686,11 @@
         })();
         renderPublic();
         switchView('shop');
-        hydrateFromCloud();
         // Сервер магазина: какие способы оплаты подключены; возврат покупателя со страницы банка
         setTimeout(() => {
             loadServerConfig(true).then(() => handlePaymentReturn());
             bootstrapServerState().then(startLiveSync);
+            loadChat();
         }, 0);
 
         /* ================= ИИ-ассистент: виджет ================= */
