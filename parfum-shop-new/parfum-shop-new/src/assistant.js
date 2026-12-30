@@ -15,6 +15,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { HttpError, clean } = require('./util');
 const { makeOfflineAnswers } = require('./offline-answers');
+const { asksHuman } = require('./analysis');
 
 const HANDOFF_MARK = '[[HANDOFF]]';
 const MAX_INPUT_CHARS = 600;
@@ -23,7 +24,6 @@ const MAX_HISTORY_CHARS = 700;  // длина одной реплики из и�
 const PAGES = ['shop', 'delivery', 'reviews', 'orders', 'chat'];
 const LANGS = ['ru', 'ka', 'en'];
 
-const HUMAN_RE = /(оператор|менеджер|живо[йм]|человек|сотрудник|администратор|позвони|перезвон|поддержк[ау] свяж|human|operator|manager|real person|live agent|call me|ადამიან|ოპერატორ|მენეჯერ|ცოცხალ)/i;
 
 const HANDOFF_TEXT = {
   ru: 'Конечно, подключу человека 🙌 Нажмите «Позвать оператора» ниже — диалог будет передан сотруднику. {contacts}',
@@ -45,7 +45,7 @@ const MODERATION_TEXT = {
 const PROFANITY_RE = /(?<![\p{L}])(ху[йеёяию]|пизд|еба[нлтш]|ебу|ёб|заеб|заёб|выеб|уеб|долбо[её]б|бля|сука|суки|мудак|мудил|пидор|пидар|гандон|шлюх|залуп|дебил|идиот|урод|fuck|shit|bitch|asshole|cunt|bastard|moron|idiot)\p{L}*/giu;
 const SPAM_LINKS_RE = /(https?:\/\/|www\.|t\.me\/)/gi;
 // Вопросы про отмену заказа и возврат денег: помощник объясняет порядок и всегда предлагает «Поддержку» (живого оператора)
-const RETURN_RE = /(возврат|верн(уть|ите|ете)\s+(деньг|средств|заказ|товар)|отмен(а|у|ы|ить|ите|ял|ил)\b|refund|money back|\breturn(s|ing)?\b|cancel|დაბრუნ|გაუქმ)/i;
+const RETURN_RE = /(возврат|верн(уть|ите|ете)\s+(деньг|средств|заказ|товар)|отмен[аеёиуыя]|refund|money back|\breturn(s|ing)?\b|cancel|აბრუნ|გაუქმ)/i;
 
 function moderate(text) {
   const links = (text.match(SPAM_LINKS_RE) || []).length;
@@ -84,7 +84,7 @@ function buildRules(canary) {
    - город не назван — приведи тарифы и спроси, в какой город нужна доставка;
    - города нет в списке — назови цену строки «Любой другой город Грузии»; если такой строки нет, скажи, что туда магазин не доставляет;
    - клиент назвал сумму товаров или товары из каталога — сравни сумму с порогом бесплатной доставки: от порога и выше доставка бесплатная, ниже — по тарифу города;
-   - цифры из этого списка важнее любых других упоминаний цены доставки в текстах магазина и в истории диалога (правило 7 к ним не относится);
+   - список городов и цифры в нём важнее любых других слов о цене и географии доставки в текстах магазина и в истории диалога, в том числе «по всей Грузии» и «в любой город» (правило 7 к ним не относится);
    - списка тарифов в базе нет — отвечай по строке «Стоимость» и не придумывай цену для города.
    Точную сумму с доставкой покупатель видит в корзине после выбора города.
 8. Не давай медицинских советов и не обещай лечебного эффекта. Свойства товаров — только так, как написано в базе.
@@ -201,7 +201,7 @@ function makeAssistant({ client, model, knowledge, getKnowledge = null, dailyLim
     const page = PAGES.includes(b.page) ? b.page : 'shop';
 
     const kb = await currentKb();
-    if (HUMAN_RE.test(text)) return { reply: fill(HANDOFF_TEXT, lang, kb), handoff: true };
+    if (asksHuman(text)) return { reply: fill(HANDOFF_TEXT, lang, kb), handoff: true };
     if (moderate(text)) return { reply: MODERATION_TEXT[lang], handoff: false, moderated: true };
     const isReturn = RETURN_RE.test(text);
 
@@ -232,7 +232,7 @@ function makeAssistant({ client, model, knowledge, getKnowledge = null, dailyLim
       // 429 — лимит, 500/502/503/504 — перегрузка или таймаут провайдера: клиенту одинаково честно сказать «много обращений»
       // При ЛЮБОЙ ошибке ИИ (перегрузка, неверный ключ, сеть) частые вопросы — доставка, оплата, товары — получают ответ по справке магазина
       const fallback = kb.offline.answer(text, lang);
-      if (fallback) { stats.answeredFromReference++; return { reply: fallback, handoff: isReturn, offline: true }; }
+      if (fallback) { stats.answeredFromReference++; return { reply: fallback, handoff: true, offline: true }; }
       stats.failed++;
       if (e && [429, 500, 502, 503, 504].includes(e.status)) throw new HttpError(429, 'assistant_busy', 'Assistant is busy');
       throw new HttpError(502, 'assistant_failed', 'Assistant is temporarily unavailable');
@@ -304,7 +304,7 @@ async function probeAssistantConfig(a) {
 
 // Понятное объяснение ошибки поставщика ИИ (для журнала и страницы диагностики). Ключи из текста вырезаются.
 function explainAiError(e) {
-  const m = String((e && e.message) || e).replace(/gsk_[A-Za-z0-9_-]+/g, '[ключ]');
+  const m = String((e && e.message) || e).replace(/gsk_[A-Za-z0-9_-]+/g, '[ключ]').replace(/\borg_[A-Za-z0-9_-]+/g, '[организация]');
   const hint = {
     400: 'запрос отклонён. Проверьте GROQ_MODEL: модель могла быть снята с поддержки (список: console.groq.com/docs/models)',
     401: 'ключ неверный. Создайте новый на console.groq.com/keys и вставьте в GROQ_API_KEY без пробелов и кавычек',

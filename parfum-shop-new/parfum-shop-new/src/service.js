@@ -737,7 +737,7 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     if (!author || !text || !Number.isInteger(rating) || rating < 1 || rating > 5) throw new HttpError(400, 'bad_review');
     const rd = digits(ref);
     // Отзыв может оставить только тот, у кого есть заказ (по номеру заказа или телефону)
-    const match = q.orderByPhone.all().find(o => o.id.toLowerCase() === ref.replace(/\s+/g, '').toLowerCase() || (rd.length >= 7 && digits(o.phone).length >= 7 && (digits(o.phone).endsWith(rd) || rd.endsWith(digits(o.phone))))) || deletedBuyer(ref);
+    const match = q.orderByPhone.all().find(o => o.id.toLowerCase() === ref.replace(/[\s#]+/g, '').toLowerCase() || (rd.length >= 7 && digits(o.phone).length >= 7 && (digits(o.phone).endsWith(rd) || rd.endsWith(digits(o.phone))))) || deletedBuyer(ref);
     if (!match) throw new HttpError(403, 'not_a_buyer');
     const r = q.insertReview.run(nowIso(), author, rating, text, match.id);
     telegram.review({ author, rating, text, order_id: match.id });
@@ -748,7 +748,7 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
   function buyerMatch(ref) {
     const r = clean(ref, 40);
     const rd = digits(r);
-    const m = q.orderByPhone.all().find(o => o.id.toLowerCase() === r.replace(/\s+/g, '').toLowerCase() || (rd.length >= 7 && digits(o.phone).length >= 7 && (digits(o.phone).endsWith(rd) || rd.endsWith(digits(o.phone))))) || deletedBuyer(r);
+    const m = q.orderByPhone.all().find(o => o.id.toLowerCase() === r.replace(/[\s#]+/g, '').toLowerCase() || (rd.length >= 7 && digits(o.phone).length >= 7 && (digits(o.phone).endsWith(rd) || rd.endsWith(digits(o.phone))))) || deletedBuyer(r);
     return m ? m.id : null;
   }
   const notifyReview = r => tg('review', r);
