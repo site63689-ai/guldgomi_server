@@ -654,7 +654,7 @@
                     </div>
                     <div id="orderPhoneHint" class="field-hint err" style="display:none;"></div></div>
                 <div class="form-group" id="orderCityBox" style="display:none;"><label id="labelOrderCity" for="orderCity">მიწოდების ქალაქი</label><select id="orderCity" onchange="pickCity(this.value)"></select><div id="orderCityHint" class="field-hint" style="display:none;"></div></div>
-                <div class="form-group"><label id="labelCustAddress">მიწოდების მისამართი</label><textarea id="orderAddress" rows="2" placeholder="ქალაქი, ქუჩა, სახლი, ბინა..."></textarea><div id="orderAddressHint" class="field-hint warn" style="display:none;"></div></div>
+                <div class="form-group" id="orderAddressBox"><label id="labelCustAddress">მიწოდების მისამართი</label><textarea id="orderAddress" rows="2" placeholder="ქალაქი, ქუჩა, სახლი, ბინა..."></textarea><div id="orderAddressHint" class="field-hint warn" style="display:none;"></div></div>
                 
                 <div class="modal-actions">
                     <button type="button" class="btn btn-outline" onclick="closeCartModal()" id="btnCloseCart">დახურვა</button>
@@ -1137,6 +1137,7 @@
         /* ---------- сообщения времени выполнения ---------- */
         const MSG = {
             ru: {
+                payGone: 'Выбранный способ оплаты больше недоступен. Проверьте способ и сумму заказа.', qtyMax: 'Не больше {n} шт. одного товара в заказе', itemsMax: 'В одном заказе — не больше {n} шт. одного товара и не больше 30 разных товаров. Уменьшите количество или разделите заказ.',
                 cityPick: 'Выберите город доставки', cityOther: 'Другой город', cityGone: 'В выбранный город доставка сейчас недоступна. Выберите другой город.', delLine: 'Доставка', delPickup: 'самовывоз', goodsLine: 'Товары', delFree: 'бесплатно', delFreeLeft: 'До бесплатной доставки не хватает {s} ₾', dtOther: 'другие города', dtNo: 'В другие города не доставляем.', dtFrom: 'При сумме товаров от {s} ₾ доставка бесплатная.',
                 toastAdded: 'Товар добавлен в корзину', cartEmpty: 'Ваша корзина пуста', total: 'Итого',
                 fillAll: 'Пожалуйста, заполните имя, телефон и адрес!', badPhone: 'Введите корректный номер телефона',
@@ -1158,6 +1159,7 @@
                 chatOperatorPrefix: 'Оператор'
             },
             ka: {
+                payGone: 'არჩეული გადახდის მეთოდი აღარ არის ხელმისაწვდომი. გადაამოწმეთ მეთოდი და შეკვეთის ჯამი.', qtyMax: 'ერთ შეკვეთაში ერთი პროდუქტი — არაუმეტეს {n} ც.', itemsMax: 'ერთ შეკვეთაში დასაშვებია ერთი პროდუქტის არაუმეტეს {n} ც. და არაუმეტეს 30 სხვადასხვა პროდუქტი. შეამცირეთ რაოდენობა ან გაყავით შეკვეთა.',
                 cityPick: 'აირჩიეთ მიწოდების ქალაქი', cityOther: 'სხვა ქალაქი', cityGone: 'არჩეულ ქალაქში მიწოდება ახლა მიუწვდომელია. აირჩიეთ სხვა ქალაქი.', delLine: 'მიწოდება', delPickup: 'ადგილზე გატანა', goodsLine: 'პროდუქტები', delFree: 'უფასოა', delFreeLeft: 'უფასო მიწოდებამდე დარჩა {s} ₾', dtOther: 'სხვა ქალაქები', dtNo: 'სხვა ქალაქებში არ ვაწვდით.', dtFrom: 'პროდუქციის {s} ₾-დან მიწოდება უფასოა.',
                 toastAdded: 'პროდუქტი დაემატა კალათაში', cartEmpty: 'თქვენი კალათა ცარიელია', total: 'ჯამი',
                 fillAll: 'გთხოვთ, შეავსოთ სახელი, ტელეფონი და მისამართი!', badPhone: 'შეიყვანეთ სწორი ტელეფონის ნომერი',
@@ -1179,6 +1181,7 @@
                 chatOperatorPrefix: 'ოპერატორი'
             },
             en: {
+                payGone: 'The payment method you chose is no longer available. Please check the method and the order total.', qtyMax: 'No more than {n} pcs of one product per order', itemsMax: 'One order can have up to {n} pcs of one product and up to 30 different products. Reduce the quantity or split the order.',
                 cityPick: 'Choose a delivery city', cityOther: 'Other city', cityGone: 'Delivery to the selected city is not available now. Please choose another city.', delLine: 'Delivery', delPickup: 'pickup', goodsLine: 'Goods', delFree: 'free', delFreeLeft: '{s} ₾ more for free delivery', dtOther: 'other cities', dtNo: 'We do not deliver to other cities.', dtFrom: 'Delivery is free for goods worth {s} ₾ or more.',
                 toastAdded: 'Added to cart', cartEmpty: 'Your cart is empty', total: 'Total',
                 fillAll: 'Please fill in name, phone and address!', badPhone: 'Enter a valid phone number',
@@ -1595,6 +1598,7 @@
 
         function methodsSignature() { return availableMethods().map(m => m.id + (m.enabled ? '+' : '-')).join(','); }
 
+        let pickedMethod = null; // способ, который покупатель нажал сам (не выбранный по умолчанию)
         function setupPaymentMethods() {
             const methods = availableMethods();
             const box = byId('paymentMethodsContainer');
@@ -1604,11 +1608,13 @@
                 d.className = 'pay-method-card' + (m.enabled ? '' : ' disabled');
                 d.id = 'method_' + m.id;
                 d.textContent = msg('method_' + m.id);
-                d.addEventListener('click', () => selectPaymentMethod(m.id));
+                d.addEventListener('click', () => { if (m.enabled) pickedMethod = m.id; selectPaymentMethod(m.id); });
                 box.appendChild(d);
             });
             const note = byId('payNote');
-            const first = methods.find(m => m.enabled);
+            const mine = methods.find(m => m.enabled && m.id === pickedMethod);
+            if (pickedMethod && !mine) { pickedMethod = null; toast(msg('payGone')); }
+            const first = mine || methods.find(m => m.enabled);
             selectedPaymentType = null;
             const tiBox = byId('transferPayInfo'); if (tiBox) tiBox.style.display = 'none';
             if (first) selectPaymentMethod(first.id); else byId('apiPaymentFields').style.display = 'none';
@@ -1742,7 +1748,8 @@
         let orderCity = '';
         try { orderCity = localStorage.getItem(CITY_KEY) || ''; } catch (e) {}
         const deliveryOn = () => state.settings.delivery.enabled === true;
-        const cityNeeded = () => deliveryOn() && selectedPaymentType !== 'cash'; // «На месте» — самовывоз, доставки нет
+        const isPickup = () => selectedPaymentType === 'cash'; // «На месте» — самовывоз: ни города, ни адреса, ни платы за доставку
+        const cityNeeded = () => deliveryOn() && !isPickup();
         function cityTariff() {
             const d = state.settings.delivery;
             if (orderCity === 'other') return d.other.enabled ? { name: null, price: d.other.price } : null;
@@ -1769,6 +1776,7 @@
         let cityListSig = '';
         function renderCityPicker(goods) {
             const box = byId('orderCityBox'), el = byId('orderCity'), hint = byId('orderCityHint'), d = state.settings.delivery;
+            byId('orderAddressBox').style.display = isPickup() ? 'none' : '';
             box.style.display = cityNeeded() ? '' : 'none';
             if (!cityNeeded()) return;
             // список пересобирается, только когда изменились тарифы или язык: иначе он закрывался бы под рукой покупателя
@@ -1785,6 +1793,7 @@
             hint.style.display = left ? 'block' : 'none';
         }
 
+        const MAX_QTY = 50; // больше одной позиции в заказе сервер не примет (src/service.js)
         function addToCart(productId, sizeArg) {
             const prod = state.products.find(x => x.id === productId);
             if (!prod) return;
@@ -1809,6 +1818,7 @@
             }
             const vid = variant ? variant.id : '';
             const ex = cart.find(x => x.id === productId && String(x.size || '') === size && String(x.variant || '') === vid);
+            if (ex && ex.qty >= MAX_QTY) { toast(msg('qtyMax', { n: MAX_QTY })); return; }
             if (ex) ex.qty += 1; else cart.push(Object.assign({ id: productId, qty: 1 }, size ? { size } : {}, vid ? { variant: vid } : {}));
             persistCart(); updateCartUI(); toast(msg('toastAdded') + (variant ? ' · ' + variant.label : '') + (size ? ' · ' + msg('sizeWord') + ' ' + size : ''));
         }
@@ -1816,7 +1826,7 @@
             size = String(size || ''); vid = String(vid || '');
             const ex = cart.find(x => x.id === productId && String(x.size || '') === size && String(x.variant || '') === vid);
             if (!ex) return;
-            if (d > 0) { const pr = state.products.find(x => x.id === productId); if (pr && pr.inStock === false) { toast(msg('outOfStock')); return; } }
+            if (d > 0) { const pr = state.products.find(x => x.id === productId); if (pr && pr.inStock === false) { toast(msg('outOfStock')); return; } if (ex.qty >= MAX_QTY) { toast(msg('qtyMax', { n: MAX_QTY })); return; } }
             ex.qty += d;
             if (ex.qty <= 0) cart = cart.filter(x => x !== ex);
             persistCart(); updateCartUI();
@@ -2010,6 +2020,7 @@
                     // Сервер рассмотрел заказ и отказал: принятого заказа с этим номером попытки точно нет
                     if ((r.status >= 400 && r.status < 500 && code && code !== 'too_many_requests') || code === 'payment_create_failed') attemptUnsure(false);
                     if (code === 'bad_items' && !lines.length) alert(msg('cartEmpty'));
+                    else if (code === 'bad_items') alert(msg('itemsMax', { n: MAX_QTY }));
                     else if (code === 'method_unavailable') { await loadServerConfig(true); setupPaymentMethods(); alert(msg('payUnavailable')); }
                     else if (code === 'unknown_product') alert(msg('priceSync'));
                     else if (code === 'out_of_stock') { alert(msg('cartHasOos')); pullState(null); }
@@ -2066,7 +2077,7 @@
         async function submitOrder() {
             const name = byId('orderName').value.trim();
             const phone = composePhone();
-            const address = byId('orderAddress').value.trim();
+            const address = isPickup() ? msg('delPickup') : byId('orderAddress').value.trim();
             const lines = cartLines();
             const unsure = attemptUnsure(); // прошлая попытка без ответа: состав корзины проверит сервер
             if (!lines.length && !unsure) { alert(msg('cartEmpty')); return; }
@@ -2083,7 +2094,7 @@
             if (waitS > 0) { alert(msg('orderTooFast', { s: waitS })); return; }
             // Мягкая проверка адреса: только предупреждение, покупатель может подтвердить свой адрес и оформить заказ
             const town = cityNeeded() && cityTariff();
-            if (addressLooksOff((town && town.name ? getLocalized(town.name) + ', ' : '') + address)) { updateAddressHint(); if (!confirm(msg('addrConfirm', { a: address }))) return; }
+            if (!isPickup() && addressLooksOff((town && town.name ? getLocalized(town.name) + ', ' : '') + address)) { updateAddressHint(); if (!confirm(msg('addrConfirm', { a: address }))) return; }
 
             // Заказ существует, только если его принял сервер. Без ответа сервера ничего не считается оформленным
             if (!serverBase()) { alert(msg('serverErr')); return; }
@@ -2218,6 +2229,8 @@
         }
 
         // Покупатель отменяет заказ сам (только до передачи в доставку). Возврат денег — вручную магазином
+        const isCancelled = o => /^cancelled/.test(o.display || '');
+        const cancelledMsg = o => msg(o.display === 'cancelled_refund_pending' ? 'custCancelOkRefund' : 'custCancelOk') + (o.display === 'cancelled' && o.refundMethod ? '\n' + msg('rfClaimed') : '');
         async function cancelCustomerOrder(orderId) {
             const ord = (state.customerOrders || []).find(o => o.id === orderId);
             if (!ord) return;
@@ -2228,12 +2241,12 @@
                     if (!r.ok && ![404, 410].includes(r.status)) { alert(r.status === 429 ? msg('tryLater') : msg('serverErr')); return; }
                     applyOrderReply(ord, r); persist(); renderCustomerOrders();
                 } catch (e) { alert(msg('serverErr')); return; }
-                if (!ord.canCancel || isGone(ord)) { alert(msg('custCancelLate')); return; }
+                if (!ord.canCancel || isGone(ord)) { alert(isCancelled(ord) ? cancelledMsg(ord) : msg('custCancelLate')); return; }
                 if (ord.refundForm !== 'none') { openRefundModal(ord.id, 'cancel'); return; }
                 if (!confirm(msg('custCancelConfirm', { id: ord.id }))) return;
                 const code = await sendCancel(ord);
                 if (code === 'refund_details_required') openRefundModal(ord.id, 'cancel'); // оплата пришла, пока покупатель думал
-                else if (code) alert(msg(code));
+                else if (code) alert(code === 'custCancelLate' && isCancelled(ord) ? cancelledMsg(ord) : msg(code));
                 return;
             }
             if (!confirm(msg('custCancelConfirm', { id: ord.id }))) return;
@@ -2355,7 +2368,7 @@
             if (!err) { closeRefundModal(); if (f.mode === 'details') toast(msg('rfGot', { m: msg('rf_' + f.method) })); return; }
             // Пока форма была открыта, заказ отменил магазин: реквизиты всё равно нужны — отправляем их, ничего не вводя заново
             if (err === 'custCancelLate' && ord.needsRefundDetails && !notPaid) { f.mode = 'details'; await submitRefundForm(e); return; }
-            if (err === 'custCancelLate' && /^cancelled/.test(ord.display || '')) { closeRefundModal(); alert(msg(!notPaid && ord.method === 'transfer' ? 'rfShopCancelled' : 'custCancelOk')); return; }
+            if (err === 'custCancelLate' && isCancelled(ord)) { closeRefundModal(); alert(!notPaid && ord.method === 'transfer' && !ord.refundMethod ? msg('rfShopCancelled') : cancelledMsg(ord)); return; }
             if (err === 'custCancelLate' || err === 'rfLocked') { closeRefundModal(); alert(msg(err)); return; }
             if (err === 'refund_details_required') { byId('rfNotPaid').checked = false; await refreshOneOrder(ord); f.error = 'rfErr_empty'; } else f.error = err;
             renderRefundForm();
@@ -2495,7 +2508,7 @@
         }
 
         /* ---------- мгновенные обновления у всех открытых вкладок ---------- */
-        let liveSource = null, livePollTimer = null;
+        let liveSource = null, livePollTimer = null, openLiveStream = () => {};
         function fetchState(q) { return srvFetch('/api/v1/state' + q, null, 20000); }
         async function pullState(sections) {
             try {
@@ -2542,7 +2555,8 @@
             if (!SERVER_MODE || !serverBase() || liveSource) return;
             const onState = d => { if (d.v > stateVersion) pullState(d.v === stateVersion + 1 ? d.sections : null); };
             const catchUp = () => { refreshServerOrders(); loadChat(); };
-            if (typeof EventSource === 'function') {
+            openLiveStream = () => {
+                if (typeof EventSource !== 'function') return;
                 liveSource = new EventSource(serverBase() + '/api/v1/events');
                 liveSource.addEventListener('hello', e => { try { const d = JSON.parse(e.data); if (d.v !== stateVersion) pullState(null); } catch (x) {} catchUp(); });
                 liveSource.addEventListener('state', e => { try { onState(JSON.parse(e.data)); } catch (x) {} });
@@ -2552,11 +2566,13 @@
                     const before = methodsSignature();
                     loadServerConfig(true).then(() => { if (byId('cartModal').style.display === 'flex' && methodsSignature() !== before) setupPaymentMethods(); });
                 });
-                // EventSource сам переподключается; после обрыва сервер пришлёт hello, и вкладка догонит пропущенное
-            }
+                // После обрыва связи EventSource переподключается сам, а после ответа с ошибкой (перезапуск сервера) — закрывается насовсем:
+                // такую подписку раз в минуту открываем заново. Сервер пришлёт hello, и вкладка догонит пропущенное
+            };
+            openLiveStream();
             // Страховка (старые браузеры, прокси, «уснувшая» вкладка): сверка версии раз в 60 секунд и при возвращении на вкладку
             const check = () => srvFetch('/api/v1/state/version', null, 8000).then(r => { if (r.ok && r.data && r.data.v !== stateVersion) pullState(null); }).catch(() => {});
-            livePollTimer = setInterval(() => { if (!document.hidden) check(); }, typeof EventSource === 'function' ? 60000 : 15000);
+            livePollTimer = setInterval(() => { if (liveSource && liveSource.readyState === 2) openLiveStream(); if (!document.hidden) check(); }, typeof EventSource === 'function' ? 60000 : 15000);
             document.addEventListener('visibilitychange', () => { if (!document.hidden) { check(); catchUp(); } });
         }
         // Сайт открыт не с адреса сервера (другой хостинг): пробуем получить содержимое из центральной базы по сети
@@ -2581,6 +2597,7 @@
             }
             if (viewName === 'chat') {
                 renderChats();
+                const box = byId('customerChatMessages'); if (box) box.scrollTop = box.scrollHeight;
                 loadChat();
             }
             window.scrollTo(0, 0);
@@ -2693,6 +2710,9 @@
                 prioBadge.textContent = isHigh ? msg('high') : msg('normal');
             }
             const msgs = (sess && Array.isArray(sess.messages)) ? sess.messages : [];
+            const sig = JSON.stringify([currentLang, sess && sess.customerName, msgs]);
+            if (c.dataset.sig === sig) return; // нового нет: не перерисовываем и не прокручиваем то, что покупатель читает
+            c.dataset.sig = sig;
             if (!msgs.length) {
                 c.innerHTML = `<div class="chat-msg ai"><div class="ai-badge">${esc(msg('aiLabel'))}</div><div>${esc(msg('chatWelcome'))}</div></div>`;
                 return;
@@ -2717,6 +2737,13 @@
             const raw = byId('reviewOrderPhone').value.trim();
             const rating = parseInt(byId('reviewRating').value, 10);
             const text = byId('reviewText').value.trim();
+            if (SERVER_MODE) {
+                // Заказ ищет сервер: отзыв можно оставить и с другого устройства. Публикуется он после проверки
+                srvFetch('/api/v1/state/reviews', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ author, rating, text, orderRef: raw }) }, 10000)
+                    .then(r => { if (r.ok) { alert(msg('reviewSent')); byId('reviewForm').reset(); } else alert(r.status === 429 ? msg('tryLater') : msg('serverErr')); })
+                    .catch(() => alert(msg('serverErr')));
+                return;
+            }
             const digits = x => String(x).replace(/\D/g, '');
             const inD = digits(raw);
             const ok = (state.customerOrders || []).some(o => {
@@ -2725,12 +2752,6 @@
                 return phoneMatch || o.id.toLowerCase() === raw.replace(/\s+/g, '').toLowerCase();
             });
             if (!ok) { alert(msg('reviewNotBuyer')); return; }
-            if (SERVER_MODE) {
-                srvFetch('/api/v1/state/reviews', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ author, rating, text, orderRef: raw }) }, 10000)
-                    .then(r => { if (r.ok) { alert(msg('reviewSent')); byId('reviewForm').reset(); } else alert(r.status === 429 ? msg('tryLater') : msg('serverErr')); })
-                    .catch(() => alert(msg('serverErr')));
-                return;
-            }
             state.reviews.push({ id: Date.now(), author, rating, text, approved: false, verified: true });
             saveData();
             alert(msg('reviewSent'));
