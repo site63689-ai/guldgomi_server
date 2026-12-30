@@ -119,6 +119,7 @@ function openDb(file) {
   add('client_key', 'TEXT');                     // отпечаток номера попытки, который браузер присылает вместе с заказом
   add('client_fp', 'TEXT');                      // отпечаток состава заказа: видно, что при повторе корзина уже другая
   add('pay_url', 'TEXT');                        // страница оплаты банка: её же получает покупатель при повторе
+  add('delivery_json', 'TEXT');                  // доставка в этом заказе: { cityId, city, priceTetri, free }; NULL — не считалась
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_client_key ON orders(client_key) WHERE client_key IS NOT NULL');
   db.exec(`CREATE TABLE IF NOT EXISTS closed_orders (
     id         TEXT PRIMARY KEY,

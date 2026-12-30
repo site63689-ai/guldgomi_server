@@ -286,6 +286,8 @@
         .cart-item-name { font-weight: 600; line-height: 1.35; }
         .cart-item-meta, .cart-size { font-size: 0.875rem; color: var(--text-light); font-variant-numeric: tabular-nums; }
         .cart-item-row .qty-box { margin-left: auto; }
+        .cart-delivery { display: grid; gap: 0.25rem; margin-top: 0.75rem; font-size: 0.9375rem; color: var(--text-light); font-variant-numeric: tabular-nums; }
+        .cart-delivery div { display: flex; justify-content: space-between; gap: 1rem; }
         .cart-total { margin: 0.5rem 0 1.5rem; font-size: 1.5rem; font-weight: 600; letter-spacing: -0.02em; text-align: right; font-variant-numeric: tabular-nums; }
         .checkout { border-top: 1px solid var(--border); padding-top: 1.5rem; }
         .checkout > h4 { font-size: 1.1875rem; margin-bottom: 1rem; }
@@ -623,6 +625,7 @@
         <div class="modal-content">
             <h3 id="cartModalTitle">თქვენი კალათა</h3>
             <div id="cartItemsContainer" class="cart-items"></div>
+            <div class="cart-delivery" id="cartDelivery" style="display:none;"></div>
             <div class="cart-total" id="cartTotalPrice">ჯამი: 0 ₾</div>
             
             <div class="checkout">
@@ -650,6 +653,7 @@
                         <input type="text" id="orderPhone" placeholder="555 12 34 56" inputmode="tel" autocomplete="tel-national" maxlength="22">
                     </div>
                     <div id="orderPhoneHint" class="field-hint err" style="display:none;"></div></div>
+                <div class="form-group" id="orderCityBox" style="display:none;"><label id="labelOrderCity" for="orderCity">მიწოდების ქალაქი</label><select id="orderCity" onchange="pickCity(this.value)"></select><div id="orderCityHint" class="field-hint" style="display:none;"></div></div>
                 <div class="form-group"><label id="labelCustAddress">მიწოდების მისამართი</label><textarea id="orderAddress" rows="2" placeholder="ქალაქი, ქუჩა, სახლი, ბინა..."></textarea><div id="orderAddressHint" class="field-hint warn" style="display:none;"></div></div>
                 
                 <div class="modal-actions">
@@ -958,6 +962,8 @@
             s.settings.siteName = toLangObj(s.settings.siteName, 'DEMO SAIT');
             if (typeof s.settings.logo !== 'string') s.settings.logo = '';
             ['bannerDesc', 'delZone', 'delPrice'].forEach(k => { s.settings[k] = toLangObj(s.settings[k]); });
+            const dl = s.settings.delivery;
+            if (!dl || !Array.isArray(dl.cities) || !dl.other) s.settings.delivery = { enabled: false, freeFrom: 0, other: { enabled: false, price: 0 }, cities: [] };
             if (!Array.isArray(s.products)) s.products = [];
             s.products.forEach(p => { p.name = toLangObj(p.name); p.desc = toLangObj(p.desc); if (!Array.isArray(p.images)) p.images = []; p.inStock = p.inStock !== false;
                 // размерная сетка: тип и отмеченные размеры (старые товары — «Без размеров»)
@@ -1038,7 +1044,7 @@
 
         /* ---------- центральная база: каталог, цены, наличие, настройки, обложка и отзывы — только с сервера ---------- */
         // Ключи настроек, которые общие для всех покупателей (хранятся на сервере). Остальные — только на этом устройстве
-        const PUBLIC_SETTING_KEYS = ['siteName', 'logo', 'phone', 'email', 'showDelivery', 'showPayCard', 'showPayCourier', 'showPayCash', 'gateway', 'payGateways', 'bannerDesc', 'delZone', 'delPrice'];
+        const PUBLIC_SETTING_KEYS = ['siteName', 'logo', 'phone', 'email', 'showDelivery', 'showPayCard', 'showPayCourier', 'showPayCash', 'gateway', 'payGateways', 'bannerDesc', 'delZone', 'delPrice', 'delivery'];
         let SERVER_MODE = false, stateVersion = 0, serverContent = null;
         const cloneJ = x => JSON.parse(JSON.stringify(x == null ? null : x));
         function extractContent(st) {
@@ -1089,7 +1095,7 @@
                 btnSendChat: "Отправить", cartModalTitle: "Ваша корзина заказов",
                 checkoutTitle: "Оформление заказа и выбор оплаты", apiPayTitle: "Безопасный эквайринг (Production Ready):",
                 apiPayDesc: "При нажатии кнопки «Оформить заказ» бэкенд-скрипт программиста перенаправит покупателя на защищенный шлюз банка.",
-                labelCustName: "Ваше имя и фамилия", labelCustPhone: "Номер телефона", labelCustAddress: "Адрес доставки (город, улица, дом)",
+                labelCustName: "Ваше имя и фамилия", labelCustPhone: "Номер телефона", labelCustAddress: "Адрес доставки (город, улица, дом)", labelOrderCity: "Город доставки",
                 btnCloseCart: "Закрыть", btnSubmitOrder: "Оформить заказ", buyBtnText: "Купить",
                 custChatSessionLabel: "Ваш личный диалог", custChatTtlHint: "Автоудаление через 48 ч без новых сообщений", btnEscalateChat: "Позвать оператора"
 
@@ -1106,7 +1112,7 @@
                 btnSendChat: "გაგზავნა", cartModalTitle: "თქვენი კალათა",
                 checkoutTitle: "შეკვეთის გაფორმება", apiPayTitle: "უსაფრთხო ექვაიერინგი:",
                 apiPayDesc: "შეკვეთის დადასტურებისას პროგრამისტის ბექენდი გადაამისამართებს მომხმარებელს ბანკში.",
-                labelCustName: "თქვენი სახელი და გვარი", labelCustPhone: "ტელეფონის ნომერი", labelCustAddress: "მიწოდების მისამართი", btnCloseCart: "დახურვა",
+                labelCustName: "თქვენი სახელი და გვარი", labelCustPhone: "ტელეფონის ნომერი", labelCustAddress: "მიწოდების მისამართი", labelOrderCity: "მიწოდების ქალაქი", btnCloseCart: "დახურვა",
                 btnSubmitOrder: "შეკვეთის გაფორმება", buyBtnText: "ყიდვა", custChatSessionLabel: "თქვენი პირადი ჩატი", custChatTtlHint: "ავტომატური წაშლა 48 სთ უმოქმედობის შემდეგ", btnEscalateChat: "ოპერატორის მოხმობა"
 
             },
@@ -1122,7 +1128,7 @@
                 btnSendChat: "Send", cartModalTitle: "Your Shopping Cart",
                 checkoutTitle: "Checkout & Payment Selection", apiPayTitle: "Secure Payment Gateway (Production Ready):",
                 apiPayDesc: "Upon clicking checkout, your developer's backend will redirect the user to the bank gateway.",
-                labelCustName: "Your Full Name", labelCustPhone: "Phone Number", labelCustAddress: "Delivery Address", btnCloseCart: "Close",
+                labelCustName: "Your Full Name", labelCustPhone: "Phone Number", labelCustAddress: "Delivery Address", labelOrderCity: "Delivery city", btnCloseCart: "Close",
                 btnSubmitOrder: "Submit Order", buyBtnText: "Buy", custChatSessionLabel: "Your private chat", custChatTtlHint: "Auto-deletes after 48h of inactivity", btnEscalateChat: "Call Operator"
 
             }
@@ -1131,6 +1137,7 @@
         /* ---------- сообщения времени выполнения ---------- */
         const MSG = {
             ru: {
+                cityPick: 'Выберите город доставки', cityOther: 'Другой город', cityGone: 'В выбранный город доставка сейчас недоступна. Выберите другой город.', delLine: 'Доставка', delPickup: 'самовывоз', goodsLine: 'Товары', delFree: 'бесплатно', delFreeLeft: 'До бесплатной доставки не хватает {s} ₾', dtOther: 'другие города', dtNo: 'В другие города не доставляем.', dtFrom: 'При сумме товаров от {s} ₾ доставка бесплатная.',
                 toastAdded: 'Товар добавлен в корзину', cartEmpty: 'Ваша корзина пуста', total: 'Итого',
                 fillAll: 'Пожалуйста, заполните имя, телефон и адрес!', badPhone: 'Введите корректный номер телефона',
                 orderOk: '🎉 Заказ {id} оформлен! Менеджер свяжется с вами в ближайшее время.',
@@ -1151,6 +1158,7 @@
                 chatOperatorPrefix: 'Оператор'
             },
             ka: {
+                cityPick: 'აირჩიეთ მიწოდების ქალაქი', cityOther: 'სხვა ქალაქი', cityGone: 'არჩეულ ქალაქში მიწოდება ახლა მიუწვდომელია. აირჩიეთ სხვა ქალაქი.', delLine: 'მიწოდება', delPickup: 'ადგილზე გატანა', goodsLine: 'პროდუქტები', delFree: 'უფასოა', delFreeLeft: 'უფასო მიწოდებამდე დარჩა {s} ₾', dtOther: 'სხვა ქალაქები', dtNo: 'სხვა ქალაქებში არ ვაწვდით.', dtFrom: 'პროდუქციის {s} ₾-დან მიწოდება უფასოა.',
                 toastAdded: 'პროდუქტი დაემატა კალათაში', cartEmpty: 'თქვენი კალათა ცარიელია', total: 'ჯამი',
                 fillAll: 'გთხოვთ, შეავსოთ სახელი, ტელეფონი და მისამართი!', badPhone: 'შეიყვანეთ სწორი ტელეფონის ნომერი',
                 orderOk: '🎉 შეკვეთა {id} გაფორმებულია! მენეჯერი მალე დაგიკავშირდებათ.',
@@ -1171,6 +1179,7 @@
                 chatOperatorPrefix: 'ოპერატორი'
             },
             en: {
+                cityPick: 'Choose a delivery city', cityOther: 'Other city', cityGone: 'Delivery to the selected city is not available now. Please choose another city.', delLine: 'Delivery', delPickup: 'pickup', goodsLine: 'Goods', delFree: 'free', delFreeLeft: '{s} ₾ more for free delivery', dtOther: 'other cities', dtNo: 'We do not deliver to other cities.', dtFrom: 'Delivery is free for goods worth {s} ₾ or more.',
                 toastAdded: 'Added to cart', cartEmpty: 'Your cart is empty', total: 'Total',
                 fillAll: 'Please fill in name, phone and address!', badPhone: 'Enter a valid phone number',
                 orderOk: '🎉 Order {id} placed! Our manager will contact you shortly.',
@@ -1577,6 +1586,7 @@
             const m = methods.find(x => x.id === type);
             if (!m || !m.enabled) return;
             selectedPaymentType = type;
+            updateCartUI(); // от способа зависит доставка: «На месте» — без неё
             methods.forEach(x => { const b = byId('method_' + x.id); if (b) b.classList.toggle('active', x.id === type); });
             byId('apiPaymentFields').style.display = isOnlineMethod(type) ? 'block' : 'none';
             const ti = byId('transferPayInfo');
@@ -1724,7 +1734,56 @@
         const variantProblem = l => hasVariants(l.p) && (!l.variant || !l.variant.inStock);
         const cartItem = l => Object.assign({ id: l.p.id, qty: l.qty }, l.size ? { size: l.size } : {}, l.variantId ? { variant: l.variantId } : {});
         // сумма считается в тетри (целые числа), чтобы не было ошибок округления
-        function cartTotal() { return cartLines().reduce((s, l) => s + lineTetri(l), 0) / 100; }
+        const goodsTetri = lines => lines.reduce((s, l) => s + lineTetri(l), 0);
+
+        /* ---------- доставка по городам ---------- */
+        // Тарифы приходят с сервера (settings.delivery). Здесь только показ: сумму заказа сервер считает сам и сверяет её с корзиной
+        const CITY_KEY = 'shop_city';
+        let orderCity = '';
+        try { orderCity = localStorage.getItem(CITY_KEY) || ''; } catch (e) {}
+        const deliveryOn = () => state.settings.delivery.enabled === true;
+        const cityNeeded = () => deliveryOn() && selectedPaymentType !== 'cash'; // «На месте» — самовывоз, доставки нет
+        function cityTariff() {
+            const d = state.settings.delivery;
+            if (orderCity === 'other') return d.other.enabled ? { name: null, price: d.other.price } : null;
+            return d.cities.find(c => c.id === orderCity) || null;
+        }
+        function deliveryQuote(goods) {
+            const d = state.settings.delivery, c = cityNeeded() ? cityTariff() : null;
+            if (!c) return null;
+            const free = d.freeFrom > 0 && goods >= Math.round(d.freeFrom * 100);
+            return { tetri: free ? 0 : Math.round(c.price * 100), left: !free && d.freeFrom > 0 && c.price > 0 ? Math.round(d.freeFrom * 100) - goods : 0 };
+        }
+        const deliverySum = tetri => (tetri > 0 ? fmtPrice(tetri / 100) + ' ₾' : msg('delFree'));
+        // Тарифы одной строкой для страницы «Доставка» (тот же текст на сервере: src/delivery.js)
+        function deliveryText() {
+            const d = state.settings.delivery, one = (n, p) => n + ' — ' + deliverySum(Math.round(p * 100));
+            const list = d.cities.map(c => one(getLocalized(c.name), c.price)).concat(d.other.enabled ? [one(msg('dtOther'), d.other.price)] : []);
+            return [list.join('; ') + '.', d.other.enabled ? '' : msg('dtNo'), d.freeFrom > 0 ? msg('dtFrom', { s: fmtPrice(d.freeFrom) }) : ''].filter(Boolean).join(' ');
+        }
+        function pickCity(id) {
+            orderCity = String(id || '');
+            try { localStorage.setItem(CITY_KEY, orderCity); } catch (e) {}
+            updateCartUI();
+        }
+        let cityListSig = '';
+        function renderCityPicker(goods) {
+            const box = byId('orderCityBox'), el = byId('orderCity'), hint = byId('orderCityHint'), d = state.settings.delivery;
+            box.style.display = cityNeeded() ? '' : 'none';
+            if (!cityNeeded()) return;
+            // список пересобирается, только когда изменились тарифы или язык: иначе он закрывался бы под рукой покупателя
+            const sig = JSON.stringify([currentLang, d]);
+            if (sig !== cityListSig) {
+                cityListSig = sig;
+                const opt = (id, name, price) => '<option value="' + esc(id) + '">' + esc(name + (price === null ? '' : ' — ' + deliverySum(Math.round(price * 100)))) + '</option>';
+                el.innerHTML = opt('', msg('cityPick'), null) + d.cities.map(c => opt(c.id, getLocalized(c.name), c.price)).join('') + (d.other.enabled ? opt('other', msg('cityOther'), d.other.price) : '');
+            }
+            if (orderCity && !cityTariff()) orderCity = ''; // этот город из тарифов убрали
+            el.value = orderCity;
+            const q = deliveryQuote(goods), left = q && goods > 0 && q.left > 0;
+            hint.textContent = left ? msg('delFreeLeft', { s: fmtPrice(q.left / 100) }) : '';
+            hint.style.display = left ? 'block' : 'none';
+        }
 
         function addToCart(productId, sizeArg) {
             const prod = state.products.find(x => x.id === productId);
@@ -1769,7 +1828,10 @@
             cart = lines.map(cartItem);
             byId('cartCount').textContent = lines.reduce((s, l) => s + l.qty, 0);
             const container = byId('cartItemsContainer');
-            const totalEl = byId('cartTotalPrice');
+            const totalEl = byId('cartTotalPrice'), delEl = byId('cartDelivery');
+            const goods = goodsTetri(lines);
+            renderCityPicker(goods);
+            delEl.style.display = lines.length && deliveryOn() ? '' : 'none';
             if (!lines.length) {
                 container.innerHTML = '<p style="text-align:center; color:var(--text-light); padding:1.5rem;">' + esc(msg('cartEmpty')) + '</p>';
                 totalEl.textContent = msg('total') + ': 0 ₾';
@@ -1793,7 +1855,10 @@
                         <button type="button" class="btn btn-remove" onclick="removeFromCart(${jsNum(l.p.id)}, ${jsArg(l.size)}, ${jsArg(l.variantId)})">✕</button>
                     </div>
                 </div>`).join('');
-            totalEl.textContent = msg('total') + ': ' + cartTotal() + ' ₾';
+            const dq = deliveryQuote(goods);
+            const row = (a, b) => '<div><span>' + esc(a) + '</span><span>' + esc(b) + '</span></div>';
+            delEl.innerHTML = row(msg('goodsLine'), fmtPrice(goods / 100) + ' ₾') + row(msg('delLine'), dq ? deliverySum(dq.tetri) : msg(cityNeeded() ? 'cityPick' : 'delPickup'));
+            totalEl.textContent = msg('total') + ': ' + (goods + (dq ? dq.tetri : 0)) / 100 + ' ₾';
         }
 
         function openCartModal() {
@@ -1870,7 +1935,8 @@
         function updateAddressHint() {
             const el = byId('orderAddressHint'), inp = byId('orderAddress');
             if (!el || !inp) return true;
-            const off = addressLooksOff(inp.value);
+            const town = cityNeeded() && cityTariff(); // город выбран в списке: в адресе он не обязателен
+            const off = addressLooksOff(inp.value.trim() && town && town.name ? getLocalized(town.name) + ', ' + inp.value : inp.value);
             el.textContent = off ? msg('addrWarn') : '';
             el.style.display = off ? 'block' : 'none';
             return !off;
@@ -1931,12 +1997,13 @@
                     if (!lines.every(l => srvPrices.get(l.p.id) === Math.round(l.p.price * 100))) { alert(msg('priceSync')); return; }
                 }
 
+                const goods = goodsTetri(lines), dq = deliveryQuote(goods);
                 const clientKey = orderAttempt();
                 sent = true; attemptUnsure(true);
                 const r = await srvFetch('/api/v1/orders', {
                     method: 'POST', headers: JSON_HEADERS,
                     // expectedTotalTetri — сумма, которую покупатель видит в корзине; сервер пересчитывает и сверяет её
-                    body: JSON.stringify({ clientKey, customer: { name, phone, address }, items: lines.map(l => Object.assign({ id: l.p.id, qty: l.qty }, l.size ? { size: l.size } : {}, l.variantId ? { variantId: l.variantId } : {})), method, lang: currentLang, expectedTotalTetri: lines.reduce((sum, l) => sum + lineTetri(l), 0) })
+                    body: JSON.stringify({ clientKey, customer: { name, phone, address }, ...(dq ? { city: orderCity } : {}), items: lines.map(l => Object.assign({ id: l.p.id, qty: l.qty }, l.size ? { size: l.size } : {}, l.variantId ? { variantId: l.variantId } : {})), method, lang: currentLang, expectedTotalTetri: goods + (dq ? dq.tetri : 0) })
                 }, 45000);
                 if (!r.ok || !r.data || !r.data.orderId) {
                     const code = r.data && r.data.error;
@@ -1948,6 +2015,8 @@
                     else if (code === 'out_of_stock') { alert(msg('cartHasOos')); pullState(null); }
                     else if (code === 'size_required' || code === 'size_unavailable') { alert(msg('cartSizeProblemGeneric')); pullState(null); }
                     else if (code === 'variant_required' || code === 'variant_unavailable') { alert(msg('cartVariantProblemGeneric')); pullState(null); }
+                    else if (code === 'city_required') { alert(msg('cityPick')); pullState(null); }
+                    else if (code === 'city_unavailable') { alert(msg('cityGone')); pullState(null); }
                     else if (code === 'bad_phone') { updatePhoneHint(true); alert(msg('badPhone') + '\n' + phoneHintText()); }
                     else if (code === 'total_mismatch') { alert(msg('priceSync')); pullState(null); }
                     else if (code === 'order_too_fast') alert(msg('orderTooFast', { s: 30 }));
@@ -1965,7 +2034,7 @@
                     items: lines.map(l => ({ id: l.p.id, name: l.p.name, price: linePrice(l), qty: l.qty, ...(l.size ? { size: l.size } : {}), ...(l.variant ? { variantId: l.variant.id, variant: l.variant.label } : {}) })),
                     total: Number(d.totalTetri) / 100, method,
                     status: pending ? 'pending_payment' : 'new', display: pending ? 'pending_payment' : 'new',
-                    time: new Date().toLocaleString(), server: true, accessKey: d.accessKey || null, transfer: d.transfer || null
+                    time: new Date().toLocaleString(), server: true, accessKey: d.accessKey || null, transfer: d.transfer || null, delivery: d.delivery || null
                 };
                 const bankUrl = /^https:\/\//i.test(String(d.redirectUrl || '')) ? d.redirectUrl : '';
                 const vars = { id: order.id, sum: order.total.toFixed(2) + ' ₾' };
@@ -2009,10 +2078,12 @@
             const badVariant = !unsure && lines.find(variantProblem);
             if (badVariant) { alert(msg('cartVariantProblem', { name: getLocalized(badVariant.p.name) })); return; }
             if (!selectedPaymentType) { alert(msg('noMethods')); return; }
+            if (!unsure && cityNeeded() && !cityTariff()) { alert(msg('cityPick')); byId('orderCity').focus(); return; }
             const waitS = orderCooldownLeft();
             if (waitS > 0) { alert(msg('orderTooFast', { s: waitS })); return; }
             // Мягкая проверка адреса: только предупреждение, покупатель может подтвердить свой адрес и оформить заказ
-            if (addressLooksOff(address)) { updateAddressHint(); if (!confirm(msg('addrConfirm', { a: address }))) return; }
+            const town = cityNeeded() && cityTariff();
+            if (addressLooksOff((town && town.name ? getLocalized(town.name) + ', ' : '') + address)) { updateAddressHint(); if (!confirm(msg('addrConfirm', { a: address }))) return; }
 
             // Заказ существует, только если его принял сервер. Без ответа сервера ничего не считается оформленным
             if (!serverBase()) { alert(msg('serverErr')); return; }
@@ -2110,8 +2181,9 @@
                         <strong class="order-id">${esc(msg('order'))} #${esc(ord.id)}</strong>
                         <span class="order-status">${esc(msg('status'))}: ${esc(msg('st_' + st))}</span>
                     </div>
-                    <div class="order-meta">${esc(ord.time)} · ${esc(ord.address)}</div>
+                    <div class="order-meta">${esc(ord.time)} · ${ord.delivery ? esc(getLocalized(ord.delivery.city)) + ', ' : ''}${esc(ord.address)}</div>
                     <div class="order-items"><strong>${esc(msg('items'))}:</strong> ${ord.items.map(i => itemTitleHtml(i) + ' (' + esc(i.qty) + ' ' + esc(msg('pcs')) + ')').join(', ')}</div>
+                    ${ord.delivery ? '<div class="order-items"><strong>' + esc(msg('delLine')) + ':</strong> ' + esc(deliverySum(Number(ord.delivery.priceTetri))) + '</div>' : ''}
                     ${transferHtml(ord, st)}${trackingHtml(ord)}${refundInfoHtml(ord, st)}${historyHtml(ord)}
                     <div class="order-row">
                         <span class="order-sum">${esc(msg('sum'))}: ${esc(ord.total)} ₾</span>
@@ -2537,7 +2609,7 @@
             byId('bannerContainer').style.display = showDel ? 'block' : 'none';
             byId('bannerDescText').textContent = getLocalized(s.bannerDesc);
             byId('delZoneText').textContent = getLocalized(s.delZone);
-            byId('delPriceText').textContent = getLocalized(s.delPrice);
+            byId('delPriceText').textContent = deliveryOn() ? deliveryText() : getLocalized(s.delPrice);
 
             byId('heroTitle').textContent = getLocalized(state.story.title);
             byId('heroSubtitle').textContent = getLocalized(state.story.subtitle);

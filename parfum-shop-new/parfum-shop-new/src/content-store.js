@@ -16,6 +16,7 @@ const { HttpError, nowIso } = require('./util');
 const { upsertProducts } = require('./seed');
 const { cleanSizes } = require('./sizes');
 const { cleanGender, cleanVariants } = require('./variants');
+const { cleanDelivery, assertDelivery } = require('./delivery');
 
 const SECTIONS = ['products', 'settings', 'story', 'reviews'];
 const STAFF_SECTIONS = ['products', 'reviews']; // младшие администраторы: товары и отзывы, как в их вкладках
@@ -76,7 +77,8 @@ const SETTING_RULES = {
   payGateways: v => { const o = v && typeof v === 'object' ? v : {}; const r = {}; ['tbc', 'bog', 'stripe'].forEach(k => { if (k in o) r[k] = o[k] !== false; }); return r; },
   bannerDesc: v => langObj(v, 2000),
   delZone: v => langObj(v, 2000),
-  delPrice: v => langObj(v, 2000)
+  delPrice: v => langObj(v, 2000),
+  delivery: cleanDelivery // тарифы по городам: по ним сервер считает доставку в заказе
 };
 const PUBLIC_SETTING_KEYS = Object.keys(SETTING_RULES);
 
@@ -228,6 +230,7 @@ function makeContentStore(db, { onChange = () => {} } = {}) {
     }
     if (o.settings && o.settings.set && typeof o.settings.set === 'object') {
       const before = JSON.stringify(next.settings);
+      if ('delivery' in o.settings.set) assertDelivery(o.settings.set.delivery);
       for (const [k, v] of Object.entries(o.settings.set)) if (SETTING_RULES[k]) next.settings[k] = SETTING_RULES[k](v);
       if (JSON.stringify(next.settings) !== before) changed.push('settings');
     }
