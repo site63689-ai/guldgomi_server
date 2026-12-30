@@ -5,6 +5,7 @@
  */
 const crypto = require('node:crypto');
 const { HttpError, clean, digits, nowIso } = require('./util');
+const { quoteDelivery } = require('./delivery');
 
 const { upsertProducts } = require('./seed');
 const { makeBankTransfer } = require('./bank-transfer');
@@ -69,8 +70,8 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     products: db.prepare('SELECT * FROM products WHERE active = 1 ORDER BY id'),
     orderById: db.prepare('SELECT * FROM orders WHERE id = ?'),
     orderByProvider: db.prepare('SELECT * FROM orders WHERE provider = ? AND provider_payment_id = ?'),
-    insertOrder: db.prepare(`INSERT INTO orders (id, created_at, updated_at, customer_name, phone, address, lang, items_json, total_tetri, currency, method, status, access_hash, client_key, client_fp)
-                             VALUES (@id, @now, @now, @name, @phone, @address, @lang, @items, @total, 'GEL', @method, @status, @access, @ckey, @cfp)`),
+    insertOrder: db.prepare(`INSERT INTO orders (id, created_at, updated_at, customer_name, phone, address, lang, items_json, total_tetri, currency, method, status, access_hash, client_key, client_fp, delivery_json)
+                             VALUES (@id, @now, @now, @name, @phone, @address, @lang, @items, @total, 'GEL', @method, @status, @access, @ckey, @cfp, @delivery)`),
     orderByClientKey: db.prepare('SELECT * FROM orders WHERE client_key = ?'),
     releaseClientKey: db.prepare('UPDATE orders SET client_key = NULL WHERE id = ?'),
     setProvider: db.prepare('UPDATE orders SET provider = ?, provider_payment_id = ?, pay_url = ?, updated_at = ? WHERE id = ?'),
@@ -116,7 +117,8 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     pruneEvents: db.prepare('DELETE FROM payment_events WHERE id NOT IN (SELECT id FROM payment_events ORDER BY id DESC LIMIT 5000)')
   };
 
-  const parseItems = o => ({ ...o, items: JSON.parse(o.items_json) });
+  const deliveryOf = o => (o.delivery_json ? JSON.parse(o.delivery_json) : null);
+  const parseItems = o => ({ ...o, items: JSON.parse(o.items_json), delivery: deliveryOf(o) });
 
   // ---------- Реквизиты для возврата: в базе только в зашифрованном виде ----------
   const refundAad = id => 'refund:' + id;
@@ -263,7 +265,9 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
       expectedTotal = Number(b.expectedTotalTetri);
       if (!Number.isInteger(expectedTotal) || expectedTotal < 0) throw new HttpError(400, 'bad_total', 'Invalid expected total');
     }
-    return { name, phone, address, items: merged, method, lang, expectedTotal };
+    // Город доставки: только его номер в списке тарифов. Стоимость из корзины не принимается
+    const city = typeof b.city === 'string' ? clean(b.city, 40) : '';
+    return { name, phone, address, city, items: merged, method, lang, expectedTotal };
   }
 
   function methodDisabledByAdmin(method, s) {
@@ -278,7 +282,7 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
   // а ответ потерялся, покупатель получает тот же заказ. Ключ заказа выводится из номера попытки, поэтому он тоже тот же.
   const clientKeyOf = body => (body && typeof body === 'object' && typeof body.clientKey === 'string' && CLIENT_KEY_RE.test(body.clientKey) ? body.clientKey : '');
   const accessFrom = clientKey => sha256('order-access:' + clientKey).slice(0, 32);
-  const fingerprint = v => sha256(JSON.stringify([v.name, v.phone, v.address, v.method, [...v.items.values()].map(i => [i.id, i.size, i.variantId, i.qty]).sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1))]));
+  const fingerprint = v => sha256(JSON.stringify([v.name, v.phone, v.address, v.method, [...v.items.values()].map(i => [i.id, i.size, i.variantId, i.qty]).sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)), ...(v.city ? [v.city] : [])]));
   const placing = new Map(); // попытки, которые обрабатываются прямо сейчас
 
   function placedOrder(clientKey, body) {
@@ -295,7 +299,7 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     try { same = !moved && fingerprint(validateOrderInput(body)) === o.client_fp; } catch (e) { /* корзина уже другая */ }
     return { orderId: o.id, accessKey: accessFrom(clientKey), status: o.status, totalTetri: o.total_tetri, repeated: true, ...(same ? {} : { changed: true }),
       // Что именно принято: корзина в браузере с тех пор могла измениться
-      order: { name: o.customer_name, phone: o.phone, address: o.address, method: o.method, items: JSON.parse(o.items_json) },
+      order: { name: o.customer_name, phone: o.phone, address: o.address, method: o.method, items: JSON.parse(o.items_json) }, delivery: deliveryOf(o),
       ...(o.status === 'pending_payment' ? { redirectUrl: o.pay_url } : {}),
       ...(o.method === TRANSFER && o.status === 'new' ? { transfer: bank.publicDetails() } : {}) };
   }
@@ -370,6 +374,10 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     }
     for (const it of lines.values()) { items.push(it); total += it.priceTetri * it.qty; }
     if (!Number.isInteger(total) || total <= 0) throw new HttpError(400, 'bad_total', 'Order total must be positive');
+    // Доставка — по тарифам из базы для выбранного города; порог бесплатной доставки сравнивается с суммой товаров
+    // «На месте» — самовывоз: город не нужен, доставка не начисляется
+    const delivery = v.method === 'cash' ? null : quoteDelivery(liveSettings && liveSettings.delivery, v.city, total);
+    if (delivery) total += delivery.priceTetri;
     if (total > MAX_TOTAL_TETRI) throw new HttpError(400, 'bad_total', 'Order total is too large');
     // Сумма считается только на сервере по ценам из базы. Если в корзине покупатель видел другую — заказ не создаём,
     // чтобы он не заплатил сумму, которую не видел (цены поменялись, пока была открыта корзина)
@@ -387,20 +395,20 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     // номер заказа и телефон знают и другие
     const accessKey = clientKey ? accessFrom(clientKey) : crypto.randomBytes(16).toString('hex');
     q.insertOrder.run({ id, now: nowIso(), name: v.name, phone: v.phone, address: v.address, lang: v.lang, items: JSON.stringify(items), total, method: v.method, status: online ? 'pending_payment' : 'new',
-      access: sha256(accessKey), ckey: clientKey ? sha256(clientKey) : null, cfp: clientKey ? fingerprint(v) : null });
+      access: sha256(accessKey), ckey: clientKey ? sha256(clientKey) : null, cfp: clientKey ? fingerprint(v) : null, delivery: delivery ? JSON.stringify(delivery) : null });
     const order = parseItems(q.orderById.get(id));
     addEvent(id, 'created', { method: v.method });
 
     if (!online) {
       telegram.newOrder(order);
-      if (v.method === TRANSFER) return { orderId: id, accessKey, status: 'new', totalTetri: total, transfer: bank.publicDetails() };
-      return { orderId: id, accessKey, status: 'new', totalTetri: total };
+      if (v.method === TRANSFER) return { orderId: id, accessKey, status: 'new', totalTetri: total, delivery, transfer: bank.publicDetails() };
+      return { orderId: id, accessKey, status: 'new', totalTetri: total, delivery };
     }
 
     try {
       const pay = await provider.createPayment(order);
       q.setProvider.run(provider.name, pay.paymentId, pay.redirectUrl, nowIso(), id);
-      return { orderId: id, accessKey, status: 'pending_payment', totalTetri: total, redirectUrl: pay.redirectUrl };
+      return { orderId: id, accessKey, status: 'pending_payment', totalTetri: total, delivery, redirectUrl: pay.redirectUrl };
     } catch (e) {
       console.error(`[${provider.name}] createPayment failed for ${id}:`, e.message);
       q.setStatusAny.run('failed', nowIso(), id);
@@ -759,7 +767,7 @@ function makeService({ db, cfg, payments, telegram, live = null, onOrderEvent = 
     const refundNeeded = o.refund_state === 'pending' || (cancelled && o.status === 'paid' && !o.refund_state);
     return {
       id: o.id, createdAt: o.created_at, updatedAt: o.updated_at, name: o.customer_name, phone: o.phone, address: o.address, lang: o.lang,
-      items: JSON.parse(o.items_json), totalTetri: o.total_tetri, method: o.method, provider: o.provider || null,
+      items: JSON.parse(o.items_json), delivery: deliveryOf(o), totalTetri: o.total_tetri, method: o.method, provider: o.provider || null,
       status: o.status, stage: o.stage, display: displayStatus(o), paid: o.status === 'paid', paidAt: o.paid_at || null,
       tracking: { courier: o.courier || '', code: o.tracking_code || '', url: o.tracking_url || '', note: o.delivery_note || '' },
       shippedAt: o.shipped_at || null, deliveredAt: o.delivered_at || null, note: o.note || '', history: historyOf(o.id),

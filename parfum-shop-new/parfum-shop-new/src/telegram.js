@@ -67,7 +67,7 @@ function makeTelegram(cfg) {
   const method = m => L.method[m] || m;
   // размер — отдельно и заметно, чтобы сразу было видно, какой товар какого размера заказан
   const itemsText = order => order.items.map(i => `• ${h(name(i))}${i.variant ? ` — <b>${h(i.variant)}</b>` : ''}${i.size ? ` — <b>${L.size} ${h(i.size)}</b>` : ''} × ${i.qty} — ${fmtMoney(i.priceTetri * i.qty)} ₾`).join('\n');
-  const orderBlock = order => `👤 ${h(order.customer_name)}\n📞 ${h(order.phone)}\n📍 ${h(order.address)}\n📦\n${itemsText(order)}\n💰 ${L.total}: <b>${fmtMoney(order.total_tetri)} ₾</b>\n💳 ${h(method(order.method))}`;
+  const orderBlock = order => `👤 ${h(order.customer_name)}\n📞 ${h(order.phone)}\n📍 ${order.delivery ? h(order.delivery.city[cfg.telegram.lang] || order.delivery.city.ka) + ', ' : ''}${h(order.address)}\n📦\n${itemsText(order)}\n${order.delivery ? `🚚 ${L.cat.delivery}: ${fmtMoney(order.delivery.priceTetri)} ₾\n` : ''}💰 ${L.total}: <b>${fmtMoney(order.total_tetri)} ₾</b>\n💳 ${h(method(order.method))}`;
   const by = b => (b === 'customer' ? L.byCustomer : L.byAdmin);
 
   // Только способ: сам номер карты, счёта или телефона в Telegram не отправляется

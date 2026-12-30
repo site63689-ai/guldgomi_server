@@ -159,6 +159,8 @@ const server = app.listen(cfg.port, () => {
   if (MODE === 'panel') { if (!panel.store.hasMaster()) off.push('управление заказами в админке (не задан мастер-пароль: см. код настройки выше)'); }
   else if (cfg.adminTokenTooShort) off.push('управление заказами в админке (ADMIN_TOKEN короче 16 символов)');
   else if (!cfg.adminToken) off.push('управление заказами в админке (не задан ADMIN_TOKEN)');
+  const dl = content.version() ? content.get(['settings']).content.settings.delivery : null;
+  console.log('Доставка в сумме заказа:', dl && dl.enabled ? `считается по тарифам, городов: ${dl.cities.length}` : 'не считается (включается в панели: «Доставка» → «Тарифы по городам»)');
   console.log('Архив заказов «оплачен + доставлен»:', cfg.orderArchiveAfterHours ? 'через ' + cfg.orderArchiveAfterHours + ' ч (заказы не удаляются)' : 'выключен');
   for (const k of cfg.orderArchiveBadValue) console.warn(`⚠️ ${k} должно быть числом часов (0 — не переносить в архив): используется ${cfg.orderArchiveAfterHours}`);
   console.log('Реквизиты для возврата шифруются, ключ:', vault.source === 'SECRETS_KEY' ? 'SECRETS_KEY' : 'файл рядом с базой');

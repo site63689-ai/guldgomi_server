@@ -7,6 +7,7 @@
  * Используется и скриптом `npm run build-knowledge` (статичный файл-запаска),
  * и сервером на лету (живые данные из админки, см. live-knowledge.js).
  */
+const { deliveryText } = require('./delivery');
 const LANGS = [['ru', 'RU'], ['ka', 'KA'], ['en', 'EN']];
 
 const oneLine = s => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -31,11 +32,23 @@ function buildKnowledge(state, staticMd, methods = null) {
   if (oneLine(s.phone)) out.push(`- Телефон: ${oneLine(s.phone)}`);
   if (oneLine(s.email)) out.push(`- Email: ${oneLine(s.email)}`);
 
-  if (s.showDelivery !== false) {
+  const tariffs = s.delivery && s.delivery.enabled === true ? s.delivery : null;
+  if (s.showDelivery !== false || tariffs) {
     out.push('\n## Доставка (тексты со страницы «Доставка»)');
-    out.push('Краткая информация:\n' + langLines(s.bannerDesc));
-    out.push('Зоны и сроки:\n' + langLines(s.delZone));
-    out.push('Стоимость:\n' + langLines(s.delPrice));
+    if (s.showDelivery !== false) {
+      out.push('Краткая информация:\n' + langLines(s.bannerDesc));
+      out.push('Зоны и сроки:\n' + langLines(s.delZone));
+    }
+    // Расчёт включён: свободный текст о ценах не берём, он мог устареть. Цифры — из тех же тарифов, по которым считается заказ
+    out.push('Стоимость:\n' + langLines(tariffs ? deliveryText(tariffs) : s.delPrice));
+    if (tariffs) {
+      const sum = p => (p > 0 ? p + ' ₾' : '0 ₾ (бесплатно)');
+      out.push('Тарифы доставки по городам (действуют сейчас, по ним считается сумма заказа):');
+      tariffs.cities.forEach(c => out.push(`- ${[...new Set(LANGS.map(([l]) => loc(c.name, l)))].filter(Boolean).join(' / ')} = ${sum(c.price)}`));
+      out.push(tariffs.other.enabled ? `- Любой другой город Грузии = ${sum(tariffs.other.price)}` : '- В города, которых нет в этом списке, магазин не доставляет');
+      out.push(tariffs.freeFrom > 0 ? `- Бесплатная доставка: сумма товаров ${tariffs.freeFrom} ₾ или больше (без учёта доставки), в любой город из тарифов` : '- Бесплатной доставки от суммы заказа нет');
+      if (s.showPayCash !== false) out.push('- Самовывоз (способ оплаты «На месте») = без платы за доставку');
+    }
   }
 
   out.push('\n## Способы оплаты, включённые в магазине');
