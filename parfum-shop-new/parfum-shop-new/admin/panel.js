@@ -166,7 +166,9 @@ function handleMultipleUpload(inputEl, targetType) {
                 if (w > h) { if (w > MAX_SIZE) { h *= MAX_SIZE / w; w = MAX_SIZE; } }
                 else { if (h > MAX_SIZE) { w *= MAX_SIZE / h; h = MAX_SIZE; } }
                 canvas.width = Math.round(w); canvas.height = Math.round(h);
-                canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); // в JPEG нет прозрачности: без заливки фон стал бы чёрным
+                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
                 const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
                 if (targetType === 'product') { currentModalImages.push(dataUrl); renderGalleryGrid('product'); }
                 else { currentHeroBgs.push(dataUrl); renderGalleryGrid('hero'); }
@@ -374,7 +376,9 @@ async function sendAdminMessage() {
     const ok = await chatAction(id, 'reply', { text, cid: chatReplyDraft.cid, by: (loggedInAdminName || msg('chatOperatorPrefix')) + ' (' + roleTag + ')' });
     chatSending = false;
     if (ok) chatReplyDraft = null;
-    if (ok && input.value.trim() === text) input.value = '';
+    // пока ответ отправлялся, админ мог открыть другой диалог: убираем именно отправленный текст
+    if (ok && chatInputFor === id && input.value.trim() === text) input.value = '';
+    else if (ok && (replyDrafts.get(id) || '').trim() === text) replyDrafts.delete(id);
 }
 
 /* ---------- публикация изменений в центральную базу ---------- */
@@ -396,6 +400,26 @@ function diffContent(base, cur) {
     ['title', 'subtitle', 'bgs'].forEach(k => { if (JSON.stringify((base.story || {})[k]) !== JSON.stringify((cur.story || {})[k])) st[k] = cur.story[k]; });
     if (Object.keys(st).length) ops.story = { set: st };
     return ops;
+}
+// Возвращает на экран правки, сделанные, пока предыдущее сохранение было в пути. Их отправит следующая публикация в очереди
+function applyLater(later, idMap = {}) {
+    ['products', 'reviews'].forEach(sec => {
+        const op = later[sec];
+        if (!op) return;
+        const real = id => (idMap[sec] && idMap[sec][id] !== undefined ? idMap[sec][id] : id); // сервер мог дать новому товару другой номер
+        const gone = new Set(op.delete.map(id => String(real(id))));
+        state[sec] = state[sec].filter(x => !gone.has(String(x.id)));
+        op.upsert.forEach(x => {
+            const item = Object.assign(cloneJ(x), { id: real(x.id) }), i = state[sec].findIndex(y => String(y.id) === String(item.id));
+            if (i >= 0) state[sec][i] = item; else state[sec].push(item);
+        });
+        op.create.forEach(x => { // номер за это время мог занять чужой товар — берём следующий свободный
+            const taken = state[sec].some(y => String(y.id) === String(x.id));
+            state[sec].push(Object.assign(cloneJ(x), taken ? { id: state[sec].reduce((m, y) => Math.max(m, y.id), 0) + 1 } : {}));
+        });
+    });
+    if (later.settings) Object.assign(state.settings, cloneJ(later.settings.set));
+    if (later.story) Object.assign(state.story, cloneJ(later.story.set));
 }
 function revertToServer() {
     if (!serverContent) return;
@@ -450,14 +474,16 @@ async function sendOps(ops) {
 }
 async function publishContent() {
     if (!SERVER_MODE || !serverContent) return;
-    const ops = diffContent(serverContent, extractContent(state));
+    const sent = extractContent(state), ops = diffContent(serverContent, sent);
     if (!Object.keys(ops).length) return;
     // посетитель не может менять общий каталог — локальные правки (например, из консоли) откатываются
     if (!loggedInAdminRole) { revertToServer(); return; }
     let r = null;
     try { r = await sendOps(ops); } catch (e) { r = { ok: false, status: 0 }; }
     if (r && r.ok && r.data && r.data.content) {
+        const later = diffContent(sent, extractContent(state));
         applyServerContent(r.data.content, r.data.v);
+        applyLater(later, r.data.idMap);
         persist(); renderPublic(); renderAdmin();
         // Проверка: перечитываем версию из базы мимо любых кэшей — изменение действительно записано
         let v = null;
@@ -468,7 +494,13 @@ async function publishContent() {
     const code = r && r.data && r.data.error;
     const reason = !r ? msg('pubCancelled') : r.status === 0 ? msg('pubOffline') : (code === 'section_forbidden' || r.status === 403) ? msg('pubForbidden')
         : code === 'staff_session' ? msg('err_staff_session') : r.status === 401 ? msg('srvBadToken') : srvErrText(r.data);
+    const later = diffContent(sent, extractContent(state));
+    const hasTariffs = o => !!(o.settings && 'delivery' in o.settings.set);
+    const tariffsBack = hasTariffs(ops) && !hasTariffs(later); // более новые тарифы уже ждут своей отправки
+    if (tariffsBack) cityDirty = true; // набранные тарифы остаются в таблице: их можно отправить ещё раз
     revertToServer();
+    if (tariffsBack) cityBase = JSON.stringify(state.settings.delivery);
+    if (Object.keys(later).length) { applyLater(later); persist(); renderPublic(); renderAdmin(); fillAdminForms(); }
     alert(msg('pubFailed') + '\n' + reason);
 }
 /* ---------- закрытые настройки в базе сервера: администраторы, Telegram, IBAN, ключ API ---------- */
@@ -842,8 +874,10 @@ function fillAdminForms() {
     byId('settingAdminCard').value = s.adminCard || '';
     fillTelegramFields();
     byId('toggleShowDelivery').checked = s.showDelivery !== false;
+    byId('toggleShowDelivery').dataset.was = String(s.showDelivery !== false);
     [['editBannerDesc', 'bannerDesc'], ['editDelZone', 'delZone'], ['editDelPrice', 'delPrice']].forEach(([id, key]) => {
         byId(id).value = s[key][currentLang] || '';
+        byId(id).dataset.was = byId(id).value;
         // подсказка, если для текущего языка текста нет: текст на другом языке (сначала грузинский, затем английский)
         byId(id).placeholder = ['ka', 'en', 'ru'].filter(l => l !== currentLang).map(l => s[key][l]).find(Boolean) || '';
     });
@@ -895,7 +929,7 @@ function renderAdmin() {
 
     byId('adminReviewsList').innerHTML = state.reviews.map(r => `
         <div class="admin-product-item">
-            <div><strong>${esc(r.author)}</strong> (${esc(r.rating)}⭐): ${esc(r.text)}</div>
+            <div><strong>${esc(r.author)}</strong> (${esc(r.rating)}⭐): ${esc(r.text)}${!r.approved && r.verified === false ? '<div class="srv-note warn">' + esc(msg('revNoOrder')) + '</div>' : ''}</div>
             <div style="display:flex; gap:0.5rem;">
                 <button type="button" class="btn btn-sm" style="background:${r.approved ? '#6e6e73' : 'var(--orange)'};" onclick="toggleReview(${jsNum(r.id)})">${esc(r.approved ? msg('hide') : msg('approve'))}</button>
                 <button type="button" class="btn btn-outline btn-danger-text btn-sm" onclick="deleteReview(${jsNum(r.id)})">${esc(msg('del'))}</button>
@@ -904,6 +938,8 @@ function renderAdmin() {
     renderAdminChats();
 }
 
+const replyDrafts = new Map(); // недописанные ответы по диалогам: текст для одного покупателя не уйдёт другому
+let chatInputFor = null;
 function renderAdminChats() {
     const listEl = byId('adminChatSessionsList');
     const msgEl = byId('adminChatMessages');
@@ -926,10 +962,19 @@ function renderAdminChats() {
         return true;
     });
 
+    let lost = false;
     if (selectedAdminChatSessionId && !allSessions.some(s => s.id === selectedAdminChatSessionId)) {
         selectedAdminChatSessionId = null;
+        // Диалог исчез, пока админ писал ответ: соседний сам не открываем
+        if (chatsLoaded && byId('adminChatInput').value.trim()) { lost = true; toast(msg('chatLost')); }
     }
-    if (!selectedAdminChatSessionId && filtered.length) selectedAdminChatSessionId = filtered[0].id;
+    if (!selectedAdminChatSessionId && filtered.length && !lost) selectedAdminChatSessionId = filtered[0].id;
+    if (selectedAdminChatSessionId !== chatInputFor) {
+        const inp = byId('adminChatInput');
+        if (chatInputFor) replyDrafts.set(chatInputFor, inp.value);
+        inp.value = replyDrafts.get(selectedAdminChatSessionId) || '';
+        chatInputFor = selectedAdminChatSessionId;
+    }
     // Прочитанным диалог становится, только когда он действительно открыт на экране
     const seen = allSessions.find(s => s.id === selectedAdminChatSessionId);
     if (seen && chatTabOpen()) {
@@ -1097,18 +1142,24 @@ function deleteProduct(id) {
 }
 
 /* ---------- настройки ---------- */
+// Об успехе сообщает publishContent, когда сервер записал изменения. Здесь — только если отправлять было нечего
+function saveForms() {
+    saveData(); fillAdminForms();
+    if (!SERVER_MODE) { alert(msg('saved')); return; }
+    if (!pendingPrivate && serverContent && !Object.keys(diffContent(serverContent, extractContent(state))).length) toast(msg('saved'));
+}
 function saveStory() {
     if (!requireAccess('storyTab')) return;
     state.story.title[currentLang] = byId('editHeroTitle').value.trim();
     state.story.subtitle[currentLang] = byId('editHeroSubtitle').value.trim();
     state.story.bgs = currentHeroBgs.length ? [...currentHeroBgs] : [FALLBACK_HERO];
     heroSlideIndex = 0;
-    saveData(); fillAdminForms(); alert(msg('saved'));
+    saveForms();
 }
 
 /* ---------- тарифы доставки по городам ---------- */
 // Пока владелец правит таблицу, обновления с сервера и смена языка её не перерисовывают: набранное не пропадает
-let cityDirty = false;
+let cityDirty = false, cityBase = ''; // cityBase — тарифы, с которых владелец начал правку
 const cityField = (key, ph, val, extra) => '<input ' + (extra || 'type="text" maxlength="60"') + ' data-city-f="' + key + '" placeholder="' + esc(msg(ph)) + '" aria-label="' + esc(msg(ph)) + '" value="' + esc(val == null ? '' : val) + '">';
 function cityRowHtml(c) {
     return '<div class="city-row" data-city="' + esc(c.id) + '">' + cityField('ka', 'dcPhKa', c.name.ka) + cityField('ru', 'dcPhRu', c.name.ru) + cityField('en', 'dcPhEn', c.name.en) +
@@ -1119,6 +1170,7 @@ function fillCityTariffs(force) {
     if (cityDirty && !force) return;
     cityDirty = false;
     const d = state.settings.delivery;
+    cityBase = JSON.stringify(d);
     byId('dcEnabled').checked = d.enabled === true;
     byId('dcRows').innerHTML = d.cities.map(cityRowHtml).join('');
     byId('dcOther').checked = d.other.enabled === true;
@@ -1157,14 +1209,19 @@ byId('cityTariffs').addEventListener('input', () => { cityDirty = true; });
 function saveDeliveryInfo() {
     if (!requireAccess('deliveryTab')) return;
     const s = state.settings;
-    const tariffs = readCityTariffs();
-    if (!tariffs) return;
-    s.delivery = tariffs; cityDirty = false;
-    s.showDelivery = byId('toggleShowDelivery').checked;
-    s.bannerDesc[currentLang] = byId('editBannerDesc').value.trim();
-    s.delZone[currentLang] = byId('editDelZone').value.trim();
-    s.delPrice[currentLang] = byId('editDelPrice').value.trim();
-    saveData(); fillAdminForms(); alert(msg('saved'));
+    // Отправляем только то, что правили здесь: остальное мог тем временем изменить другой администратор
+    if (cityDirty) {
+        const tariffs = readCityTariffs();
+        if (!tariffs) return;
+        if (JSON.stringify(s.delivery) !== cityBase && !confirm(msg('dcConflict'))) { fillCityTariffs(true); return; }
+        s.delivery = tariffs; cityDirty = false;
+    }
+    const show = byId('toggleShowDelivery');
+    if (String(show.checked) !== show.dataset.was) s.showDelivery = show.checked;
+    [['editBannerDesc', 'bannerDesc'], ['editDelZone', 'delZone'], ['editDelPrice', 'delPrice']].forEach(([id, key]) => {
+        if (byId(id).value !== byId(id).dataset.was) s[key][currentLang] = byId(id).value.trim();
+    });
+    saveForms();
 }
 
 function saveSettings() {
@@ -1179,7 +1236,7 @@ function saveSettings() {
     s.phone = byId('settingPhone').value.trim();
     s.email = byId('settingEmail').value.trim();
     s.adminCard = byId('settingAdminCard').value.trim();
-    saveData(); fillAdminForms(); alert(msg('saved'));
+    saveForms();
 }
 
 // Реквизиты для перевода: живут в базе сервера (GET/POST /bank-transfer), а не в браузере
@@ -2069,6 +2126,7 @@ async function exportStandaloneSite() {
     const json = JSON.stringify(pub, null, 2).replace(/</g, '\\u003c');
     html = html.replace(/<script id="serverStateScript">[\s\S]*?<\/script>\s*/, '')
         .replace(/(<script id="embeddedStateScript">)[\s\S]*?(<\/script>)/, (m, a, b) => a + '\n        const EMBEDDED_DEFAULT_STATE = ' + json + ';\n    ' + b)
+        .replace('const ASSISTANT_API_URL = window.location.origin;', () => 'const ASSISTANT_API_URL = ' + JSON.stringify(location.origin) + ';')
         .replace(/const STATE_VERSION_KEY = '[^']+';/, "const STATE_VERSION_KEY = 'shop_state_" + Date.now() + "';");
 
     const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
@@ -2132,10 +2190,16 @@ async function exportStandaloneSite() {
     };
 
     // Посетителям сервер отдаёт только одобренные отзывы, панели нужны и те, что на проверке
-    fetchState = q => panelFetch('/state' + q, null, 20000);
+    // Пока ответ был в пути, админ мог что-то сохранить: ждём свои публикации, и устаревший ответ отбросит проверка версии
+    fetchState = async q => {
+        const r = await panelFetch('/state' + q, null, 20000);
+        await ownPublications();
+        return r;
+    };
+    const ownPublications = async () => { let p; do { p = publishChain; await p; } while (p !== publishChain); };
 
     pullState = async function (sections) {
-        await publishChain; // сначала дожидаемся своих публикаций, чтобы не потерять правку админа
+        await ownPublications(); // сначала дожидаемся своих публикаций, чтобы не потерять правку админа
         const a = document.activeElement;
         const typing = a && /input|textarea|select/i.test(a.tagName) && a.closest('#adminDashboard');
         await shop.pullState(sections);
@@ -2143,23 +2207,29 @@ async function exportStandaloneSite() {
         renderAdmin();
         // поля форм обновляем, только если админ сейчас ничего не вводит (иначе его ввод затёрся бы)
         if (!typing && (!sections || sections.some(x => x === 'settings' || x === 'story'))) fillAdminForms();
+        else if (typing && !a.closest('#cityTariffs')) fillCityTariffs(); // таблица тарифов не под рукой: показываем свежие цены
     };
 
     onOrderEvent = function (d) { if (loggedInAdminRole) adminOrdersSoon(); return shop.onOrderEvent(d); };
     refreshServerOrders = function () { if (loggedInAdminRole) adminOrdersSoon(); return shop.refreshServerOrders(); };
 
     // Закрытые настройки изменил другой администратор — перечитываем их
-    let bound = false;
+    let boundTo = null;
     const bindPrivate = () => {
-        if (bound || !liveSource) return;
-        bound = true;
+        if (!liveSource || boundTo === liveSource) return;
+        boundTo = liveSource;
         liveSource.addEventListener('chat', adminChatsSoon);
         liveSource.addEventListener('private', () => {
             if (!pendingPrivate && isMainAdmin() && gateOpen()) loadPrivate().then(v => { if (v) refreshPrivateUi(); });
         });
     };
-    startLiveSync = function () { shop.startLiveSync(); bindPrivate(); };
+    const bindReopen = () => {
+        const open = openLiveStream;
+        openLiveStream = () => { open(); bindPrivate(); };
+    };
+    startLiveSync = function () { const had = !!liveSource; shop.startLiveSync(); bindPrivate(); if (!had && liveSource) bindReopen(); };
     bindPrivate();
+    if (liveSource) bindReopen();
     // Обновления успели включиться раньше панели: перечитываем содержимое уже по закрытому адресу
     if (liveSource) pullState(null);
 })();
