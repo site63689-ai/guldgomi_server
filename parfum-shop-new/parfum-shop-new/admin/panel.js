@@ -847,6 +847,7 @@ function fillAdminForms() {
         // подсказка, если для текущего языка текста нет: текст на другом языке (сначала грузинский, затем английский)
         byId(id).placeholder = ['ka', 'en', 'ru'].filter(l => l !== currentLang).map(l => s[key][l]).find(Boolean) || '';
     });
+    fillCityTariffs();
     byId('settingGateway').value = s.gateway || 'none';
     toggleGatewayFields();
     byId('settingApiKey').value = s.apiKey || '';
@@ -1105,9 +1106,60 @@ function saveStory() {
     saveData(); fillAdminForms(); alert(msg('saved'));
 }
 
+/* ---------- тарифы доставки по городам ---------- */
+// Пока владелец правит таблицу, обновления с сервера и смена языка её не перерисовывают: набранное не пропадает
+let cityDirty = false;
+const cityField = (key, ph, val, extra) => '<input ' + (extra || 'type="text" maxlength="60"') + ' data-city-f="' + key + '" placeholder="' + esc(msg(ph)) + '" aria-label="' + esc(msg(ph)) + '" value="' + esc(val == null ? '' : val) + '">';
+function cityRowHtml(c) {
+    return '<div class="city-row" data-city="' + esc(c.id) + '">' + cityField('ka', 'dcPhKa', c.name.ka) + cityField('ru', 'dcPhRu', c.name.ru) + cityField('en', 'dcPhEn', c.name.en) +
+        cityField('price', 'dcPhPrice', c.price, 'type="number" min="0" max="1000" step="0.01" inputmode="decimal"') +
+        '<button type="button" class="btn btn-remove" onclick="removeCityRow(this)" title="' + esc(msg('dcDelete')) + '" aria-label="' + esc(msg('dcDelete')) + '">✕</button></div>';
+}
+function fillCityTariffs(force) {
+    if (cityDirty && !force) return;
+    cityDirty = false;
+    const d = state.settings.delivery;
+    byId('dcEnabled').checked = d.enabled === true;
+    byId('dcRows').innerHTML = d.cities.map(cityRowHtml).join('');
+    byId('dcOther').checked = d.other.enabled === true;
+    byId('dcOtherPrice').value = d.other.price;
+    byId('dcFreeFrom').value = d.freeFrom;
+}
+function addCityRow() {
+    cityDirty = true;
+    byId('dcRows').insertAdjacentHTML('beforeend', cityRowHtml({ id: 'c' + randomHex(6), name: {}, price: '' }));
+    byId('dcRows').lastElementChild.querySelector('input').focus();
+}
+function removeCityRow(btn) { cityDirty = true; btn.closest('.city-row').remove(); }
+/** Тарифы из формы или null, если в них ошибка (она уже показана) */
+function readCityTariffs() {
+    const num = (v, max) => { const t = String(v).trim().replace(',', '.'), n = Number(t); return t && isFinite(n) && n >= 0 && n <= max ? Math.round(n * 100) / 100 : null; };
+    const cities = [], names = new Set();
+    for (const row of document.querySelectorAll('#dcRows .city-row')) {
+        const f = k => row.querySelector('[data-city-f="' + k + '"]').value.trim();
+        const price = num(f('price'), 1000), any = f('ka') || f('ru') || f('en');
+        if (!any || price === null) { alert(msg('dcBadRow', { n: cities.length + 1 })); return null; }
+        // незаполненный перевод сервер заменит имеющимся названием; здесь делаем то же, чтобы форма и база совпадали
+        const c = { id: row.getAttribute('data-city'), name: { ru: f('ru') || any, ka: f('ka') || any, en: f('en') || any }, price };
+        const same = [...new Set(LANGS.map(l => c.name[l].toLowerCase()))].find(n => names.has(n));
+        if (same) { alert(msg('dcDup', { c: any })); return null; }
+        LANGS.forEach(l => names.add(c.name[l].toLowerCase()));
+        cities.push(c);
+    }
+    const other = byId('dcOther').checked, otherPrice = num(byId('dcOtherPrice').value, 1000), freeFrom = num(byId('dcFreeFrom').value, 100000);
+    if (freeFrom === null || (other && otherPrice === null)) { alert(msg('dcBadSum')); return null; }
+    const enabled = byId('dcEnabled').checked;
+    if (enabled && !cities.length && !other) { alert(msg('dcNoCity')); return null; }
+    return { enabled, freeFrom, other: { enabled: other, price: otherPrice || 0 }, cities };
+}
+byId('cityTariffs').addEventListener('input', () => { cityDirty = true; });
+
 function saveDeliveryInfo() {
     if (!requireAccess('deliveryTab')) return;
     const s = state.settings;
+    const tariffs = readCityTariffs();
+    if (!tariffs) return;
+    s.delivery = tariffs; cityDirty = false;
     s.showDelivery = byId('toggleShowDelivery').checked;
     s.bannerDesc[currentLang] = byId('editBannerDesc').value.trim();
     s.delZone[currentLang] = byId('editDelZone').value.trim();
@@ -1525,8 +1577,8 @@ function ordCardHtml(o) {
     return '<div class="ord-card' + (o.refundNeeded ? ' refund-needed' : '') + '" data-id="' + esc(o.id) + '">' +
         '<div class="gw-head"><strong style="color:var(--primary);">#' + esc(o.id) + '</strong><span class="ord-badge">' + esc(msg('st_' + o.display)) + '</span></div>' + refundTargetHtml(o) +
         '<div style="font-size:0.85rem; color:var(--text-light); margin:0.25rem 0 0.6rem;">📅 ' + esc(fmtDate(o.createdAt)) + ' · ' + esc(msg('method_' + o.method)) + ' · ' + payBadge + '</div>' +
-        '<div style="font-size:0.95rem; line-height:1.6;">👤 <strong>' + esc(o.name) + '</strong> · 📞 <a href="tel:' + esc(String(o.phone).replace(/[^\d+]/g, '')) + '">' + esc(o.phone) + '</a><br>📍 ' + esc(o.address) + '<br>🛒 ' +
-        (o.items || []).map(i => itemTitleHtml(i) + ' × ' + esc(i.qty)).join(', ') + '<br>💰 <strong>' + esc(money(o.totalTetri)) + '</strong></div>' +
+        '<div style="font-size:0.95rem; line-height:1.6;">👤 <strong>' + esc(o.name) + '</strong> · 📞 <a href="tel:' + esc(String(o.phone).replace(/[^\d+]/g, '')) + '">' + esc(o.phone) + '</a><br>📍 ' + (o.delivery ? '<strong>' + esc(getLocalized(o.delivery.city)) + '</strong>, ' : '') + esc(o.address) + '<br>🛒 ' +
+        (o.items || []).map(i => itemTitleHtml(i) + ' × ' + esc(i.qty)).join(', ') + '<br>💰 <strong>' + esc(money(o.totalTetri)) + '</strong>' + (o.delivery ? ' (' + esc(msg('ordDelivery')) + ' ' + esc(money(o.delivery.priceTetri)) + ')' : '') + '</div>' +
         '<div class="ord-stages">' + stageBtns + '</div>' + payActs + refund + (bankNote ? '<div class="srv-note warn">' + esc(bankNote) + '</div>' : '') +
         (o.deliveredUnpaid ? '<div class="srv-note warn">' + esc(msg(o.deliveredByCustomer ? 'ordGotUnpaid' : 'ordDeliveredUnpaid')) + '</div>' : '') +
         (o.archivedAt ? '<div class="srv-note">🗄 ' + esc(msg('ordArchived', { t: fmtDate(o.archivedAt) })) + '</div>' : o.archiveAt ? '<div class="srv-note">🗄 ' + esc(msg('ordArchiveAt', { t: fmtDate(o.archiveAt) })) + '</div>' : '') + (o.stage !== 'cancelled' ? notifyBoxHtml(o, 'ord') : '') +

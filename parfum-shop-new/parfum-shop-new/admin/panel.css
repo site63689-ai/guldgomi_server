@@ -121,6 +121,14 @@ select[data-ord-filter] { width: auto; max-width: 100%; }
 .variant-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto auto; gap: 0.5rem; align-items: center; margin-bottom: 0.6rem; }
 .variant-row .checkbox-group { margin: 0; padding: 0; gap: 0.5rem; background: none; font-size: 0.8125rem; white-space: nowrap; }
 .variant-row .btn { min-height: 2.25rem; }
+.city-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(5rem, 0.6fr) auto; gap: 0.5rem; align-items: center; margin-bottom: 0.6rem; }
+.city-row .btn { min-height: 2.25rem; }
+.city-extra { display: grid; grid-template-columns: minmax(0, 1fr) 8rem; gap: 0.6rem; align-items: center; margin-top: 1rem; }
+.city-extra .checkbox-group { margin: 0; }
+#cityTariffs .checkbox-group { display: flex; background: #fff; }
+#cityTariffs label { margin-bottom: 0; }
+#dcNote { margin: 0.75rem 0 1rem; }
+@media (max-width: 640px) { .city-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding-bottom: 0.75rem; border-bottom: 1px solid var(--border); } }
 .size-admin .size-type-row, .size-grid { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.1rem; margin-bottom: 0.6rem; }
 .size-admin :is(.size-radio, .size-check) { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 500; cursor: pointer; }
 .size-grid { padding: 0.7rem 0.9rem; border-radius: var(--radius-s); background: var(--surface-2); }
