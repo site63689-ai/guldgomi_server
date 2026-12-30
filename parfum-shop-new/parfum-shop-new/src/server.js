@@ -116,12 +116,12 @@ const telegram = new Proxy({}, { get: (_, prop) => {
 // Реквизиты для возврата шифруются ключом SECRETS_KEY или файлом secrets.key рядом с базой
 const vault = makeVault({ secretsKey: process.env.SECRETS_KEY, keyFile: process.env.SECRETS_KEY_FILE || path.join(path.dirname(bootCfg.dbPath), 'secrets.key') });
 // Чат поддержки — в базе сервера, у каждого покупателя только своя переписка
-const shopPhone = () => { const c = content.get(['settings']).content; return (c && c.settings && c.settings.phone) || ''; };
-const chat = makeChatStore(db, { onChange: id => hub.chatChanged(id), autoReply: makeAutoReply(shopPhone) });
+const shopSettings = () => { const c = content.get(['settings']).content; return (c && c.settings) || {}; };
+const chat = makeChatStore(db, { onChange: id => hub.chatChanged(id), autoReply: makeAutoReply(shopSettings) });
 const service = makeService({ db, cfg, payments, telegram, vault, live: { getState: async () => (content.version() ? content.get(['products', 'settings']).content : (live && live.enabled ? live.getState() : null)) }, onOrderEvent: id => hub.orderChanged(id) });
-// Сайт лежит в public/index.html. Адрес сервера подставляется в страницу автоматически (PUBLIC_BASE_URL или адрес страницы)
+// Сайт лежит в public/index.html и обращается к тому адресу, с которого открыт: домен магазина и адрес Railway работают одинаково
 let siteHtml = null;
-if (siteRaw) siteHtml = injectApiUrl(siteRaw, cfg.publicBaseUrl);
+if (siteRaw) siteHtml = injectApiUrl(siteRaw, '');
 // Сброс кэшей сервера сразу после каждого сохранения (страница пересобирается в app.js)
 function onSaved(kind) {
   kbCache.v = -1;

@@ -91,7 +91,8 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
       if (!st.content) return res.status(404).json({ error: 'not_found' });
       res.json(st);
     });
-    // Отзыв покупателя: сразу в общую базу (виден на сайте после одобрения администратором)
+    // Отзыв покупателя: сразу в общую базу (виден на сайте после одобрения администратором).
+    // Не нашли заказ — посетителю об этом не говорим (иначе можно проверять чужие телефоны), а в панели у отзыва будет пометка
     app.post('/api/v1/state/reviews', limitStrict, json, (req, res) => {
       const b = req.body && typeof req.body === 'object' ? req.body : {};
       const orderId = service.buyerMatch ? service.buyerMatch(b.orderRef) : null;
@@ -144,7 +145,6 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
   app.post('/api/v1/orders/cancel', limitStrict, json, ownOrder(b => service.customerCancel(b.orderId, b.phone, b.refund, b.accessKey)));
   // Реквизиты для возврата, если заказ отменил магазин или оплата пришла после отмены
   app.post('/api/v1/orders/refund-details', limitStrict, json, ownOrder(b => service.customerRefundDetails(b.orderId, b.phone, b.refund, b.accessKey)));
-  app.post('/api/v1/reviews', limitStrict, json, wrap(async (req, res) => res.status(201).json(service.createReview(req.body))));
   // ИИ-ассистент: отдельный, более жёсткий лимит (каждый запрос стоит денег)
   const limitAssistant = rateLimit({ windowMs: 60 * 1000, max: 8 });
   // Счётчик обращений виджета к серверу: видно, доходят ли запросы с сайта, и с какого адреса
@@ -230,7 +230,7 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
   const requireAdmin = panel ? requireAdminPanel : requireAdminEnv;
   // Проверка ADMIN_TOKEN для единой сессии защищённых вкладок админки (Оплата и API, Заказы, Роли, Telegram)
   admin.get('/session', requireAdmin, (req, res) => res.json({ ok: true, mode: panel ? 'panel' : 'env' }));
-  admin.get('/orders', requireAdmin, (req, res) => res.json(service.admin.orders()));
+  adminLive.get('/orders', requireAdmin, (req, res) => res.json(service.admin.orders()));
   // Архив: оплаченные и доставленные заказы, ?q= — номер, телефон или имя
   admin.get('/orders/archive', requireAdmin, (req, res) => res.json(service.admin.archive(req.query && typeof req.query.q === 'string' ? req.query.q : '')));
   admin.get('/reviews', requireAdmin, (req, res) => res.json(service.admin.reviews()));
@@ -306,7 +306,7 @@ function createApp({ cfg, service, assistant = null, getAssistant = null, panel 
     };
     admin.post('/staff/state/ops', requireStaff, jsonBig, staffMayEdit, saved('content', req => content.applyOps(req.body && req.body.ops, 'staff', req.staff.name)));
   }
-  admin.get('/staff/orders', requireStaff, (req, res) => res.json(service.staff.orders()));
+  adminLive.get('/staff/orders', requireStaff, (req, res) => res.json(service.staff.orders()));
   admin.post('/staff/orders/:id/notified', requireStaff, json, (req, res) => {
     res.json(service.staff.notified(req.params.id, req.staff.name));
   });

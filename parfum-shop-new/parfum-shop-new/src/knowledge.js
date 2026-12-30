@@ -78,12 +78,16 @@ function buildKnowledge(state, staticMd, methods = null) {
     if (!Number.isFinite(price)) return;
     const title = loc(p.name, 'ka') || loc(p.name, 'en') || loc(p.name, 'ru');
     if (!title) return;
-    const vp = Array.isArray(p.variants) ? p.variants.map(v => Number(v && v.price)).filter(Number.isFinite) : [];
+    // «от …» — по вариантам, которые можно купить; закончились все — товара нет в наличии
+    const all = Array.isArray(p.variants) ? p.variants.filter(v => v && Number.isFinite(Number(v.price))) : [];
+    const live = all.filter(v => v.inStock !== false);
+    const vp = (live.length ? live : all).map(v => Number(v.price));
+    const sold = p.inStock === false || (all.length > 0 && !live.length);
     // формат заголовка разбирают офлайн-ответы: «### Название — 120 ₾»; у товара с вариантами — минимальная цена
     out.push(`\n### ${title} — ${vp.length ? Math.min(...vp) : price} ₾`);
     if (vp.length) out.push(`Цена зависит от выбранного варианта: от ${Math.min(...vp)} ₾`);
     out.push(langLines(p.name, 'Название ').replace(/^Название - /gm, 'Название '));
-    out.push('Наличие: ' + (p.inStock === false ? 'нет в наличии (временно отсутствует, заказать сейчас нельзя)' : 'в наличии'));
+    out.push('Наличие: ' + (sold ? 'нет в наличии (временно отсутствует, заказать сейчас нельзя)' : 'в наличии'));
     if (p.sizeType === 'clothing' || p.sizeType === 'shoes') {
       const kind = p.sizeType === 'clothing' ? 'одежды' : 'обуви';
       const list = Array.isArray(p.sizes) ? p.sizes.map(oneLine).filter(Boolean) : [];

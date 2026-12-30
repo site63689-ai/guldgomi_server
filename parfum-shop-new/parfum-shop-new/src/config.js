@@ -76,7 +76,7 @@ function makeConfig(env = process.env) {
     clientSecret: v(env.TBC_CLIENT_SECRET),
     apiBase: trimSlash(env.TBC_API_BASE || 'https://api.tbcbank.ge'),
     // Проверка IP банка по документации TBC. По умолчанию выключена: статус всё равно перепроверяется через API
-    enforceIp: env.TBC_ENFORCE_IP === 'true',
+    enforceIp: /^(1|true|yes|on)$/i.test(v(env.TBC_ENFORCE_IP) || ''),
     callbackIps: list(env.TBC_CALLBACK_IPS || '193.104.20.44,193.104.20.45,185.52.80.44,185.52.80.45')
   };
   tbc.enabled = !!(tbc.apiKey && tbc.clientId && tbc.clientSecret && urlsReady);

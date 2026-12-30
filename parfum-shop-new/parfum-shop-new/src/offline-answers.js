@@ -7,11 +7,12 @@
 const LANGS = ['ru', 'ka', 'en'];
 const UP = { ru: 'RU', ka: 'KA', en: 'EN' };
 
+const FROM = { ru: p => 'от ' + p + ' ₾', ka: p => p + ' ₾-დან', en: p => 'from ' + p + ' ₾' }; // товар с вариантами
 const INTENTS = [
-  ['returns', /возврат|вернуть деньг|верните деньг|вернуть заказ|отмен[аиуыеё]|отменить|refund|money back|\breturn|cancel|დაბრუნ|გაუქმ/i],
+  ['returns', /возврат|верн(уть|ите|ете)\s+(деньг|средств|заказ|товар)|отмен[аеёиуыя]|refund|money back|\breturn|cancel|აბრუნ|გაუქმ/i],
   ['delivery', /достав|курьер|самовывоз|shipping|deliver|courier|მიწოდ|კურიერ|გადმოგზავნ/i],
-  ['payment', /оплат|карт[аойуе]|налич|платёж|платеж|payment|\bpay\b|card|cash|გადახდ|ბარათ|ნაღდი/i],
-  ['products', /товар|цен[ауыё]|стоит|каталог|ассортимент|price|cost|product|catalog|what do you (have|sell)|ფას|პროდუქტ|რა ღირს/i]
+  ['payment', /оплат|карт[аойуе]|наличн|наличк|платёж|платеж|payment|\bpay\b|card|cash|გადახდ|ბარათ|ნაღდი/i],
+  ['products', /товар|в наличии|in stock|available|მარაგ|цен[ауыё]|стоит|каталог|ассортимент|price|cost|product|catalog|what do you (have|sell)|ფას|პროდუქტ|რა ღირს/i]
 ];
 
 const T = {
@@ -68,16 +69,17 @@ function makeOfflineAnswers(kb, contacts = '', opts = {}) {
     const names = {};
     for (const l of LANGS) { const n = m[3].match(new RegExp('^Название ' + UP[l] + ':\\s*(.+)$', 'm')); names[l] = n ? n[1].trim() : m[1]; }
     const sz = m[3].match(/^Размеры \([^)]*\) в наличии:\s*(.+)$/m);
-    products.push({ names, price: m[2], oos: /^Наличие:\s*нет в наличии/m.test(m[3]), sizes: sz && !/^нет/.test(sz[1]) ? sz[1].trim() : '' });
+    products.push({ names, price: m[2], from: /^Цена зависит/m.test(m[3]), oos: /^Наличие:\s*нет в наличии/m.test(m[3]), sizes: sz && !/^нет/.test(sz[1]) ? sz[1].trim() : '' });
   }
 
   function body(intent, lang) {
     if (intent === 'delivery') {
-      const parts = [langLine(delivery, 'Стоимость', lang), langLine(delivery, 'Зоны и сроки', lang) || langLine(delivery, 'Краткая информация', lang)].filter(Boolean);
+      const only = delivery.includes('- В города, которых нет в этом списке'); // доставка только в города из тарифов
+      const parts = [langLine(delivery, 'Стоимость', lang), only ? '' : langLine(delivery, 'Зоны и сроки', lang) || langLine(delivery, 'Краткая информация', lang)].filter(Boolean);
       return parts.join('\n');
     }
     if (intent === 'payment') return T.payment[lang];
-    if (intent === 'products') return products.length ? T.products[lang] + '\n' + products.map(p => `• ${p.names[lang]} — ${p.price} ₾${p.oos ? ' (' + T.oos[lang] + ')' : ''}${p.sizes && !p.oos ? ' — ' + T.sizes[lang] + ': ' + p.sizes : ''}`).join('\n') : '';
+    if (intent === 'products') return products.length ? T.products[lang] + '\n' + products.map(p => `• ${p.names[lang]} — ${p.from ? FROM[lang](p.price) : p.price + ' ₾'}${p.oos ? ' (' + T.oos[lang] + ')' : ''}${p.sizes && !p.oos ? ' — ' + T.sizes[lang] + ': ' + p.sizes : ''}`).join('\n') : '';
     if (intent === 'returns') return T.returns[lang];
     return '';
   }
