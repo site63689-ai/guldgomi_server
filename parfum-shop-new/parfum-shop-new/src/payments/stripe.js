@@ -54,6 +54,14 @@ function makeStripe(cfg) {
     f.set('payment_intent_data[metadata][order_id]', order.id);
     f.set('locale', order.lang === 'ru' ? 'ru' : order.lang === 'en' ? 'en' : 'auto');
     f.set('expires_at', String(Math.floor(Date.now() / 1000) + 31 * 60)); // Stripe: не меньше 30 минут
+    const ship = order.delivery && order.delivery.priceTetri > 0 ? order.delivery : null;
+    if (ship) {
+      const n = order.items.length;
+      f.set(`line_items[${n}][quantity]`, '1');
+      f.set(`line_items[${n}][price_data][currency]`, c.currency);
+      f.set(`line_items[${n}][price_data][unit_amount]`, String(ship.priceTetri));
+      f.set(`line_items[${n}][price_data][product_data][name]`, clean({ ru: 'Доставка', ka: 'მიწოდება', en: 'Delivery' }[order.lang] || 'Delivery', 40) + ': ' + clean(ship.city[order.lang] || ship.city.en, 70));
+    }
     order.items.forEach((it, i) => {
       f.set(`line_items[${i}][quantity]`, String(it.qty));
       f.set(`line_items[${i}][price_data][currency]`, c.currency);

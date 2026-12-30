@@ -64,9 +64,9 @@ function makeTbc(cfg) {
   }
 
   async function createPayment(order) {
-    const total = lari(order.total_tetri);
+    const total = lari(order.total_tetri), ship = order.delivery ? order.delivery.priceTetri : 0;
     const body = {
-      amount: { currency: 'GEL', total, subTotal: total, tax: 0, shipping: 0 },
+      amount: { currency: 'GEL', total, subTotal: lari(order.total_tetri - ship), tax: 0, shipping: lari(ship) },
       returnurl: `${cfg.siteUrl}/?payment=return&order=${encodeURIComponent(order.id)}`,
       callbackUrl: `${cfg.publicBaseUrl}/api/v1/webhooks/tbc`,
       expirationMinutes: 12,

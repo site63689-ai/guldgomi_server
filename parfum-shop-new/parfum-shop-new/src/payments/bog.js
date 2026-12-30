@@ -87,7 +87,7 @@ function makeBog(cfg) {
           description: clean(withSize(withVariant(i.name.en || i.name.ru || i.name.ka || '', i.variant), i.size, 'en'), 100),
           quantity: i.qty,
           unit_price: lari(i.priceTetri)
-        }))
+        })).concat(order.delivery && order.delivery.priceTetri > 0 ? [{ product_id: 'delivery', description: clean('Delivery: ' + order.delivery.city.en, 100), quantity: 1, unit_price: lari(order.delivery.priceTetri) }] : [])
       },
       redirect_urls: {
         success: `${cfg.siteUrl}/?payment=success&order=${encodeURIComponent(order.id)}`,
